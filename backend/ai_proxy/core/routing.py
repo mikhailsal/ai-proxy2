@@ -47,6 +47,7 @@ class RouteResult:
         pinned_providers: list[str] | None = None,
         route_label: str | None = None,
         provider_aware_match: bool = False,
+        model_access_name: str | None = None,
     ) -> None:
         self.provider_name = provider_name
         self.mapped_model = mapped_model
@@ -54,6 +55,7 @@ class RouteResult:
         self.pinned_providers = pinned_providers
         self.route_label = route_label or _format_route_label(provider_name, mapped_model, pinned_providers)
         self.provider_aware_match = provider_aware_match
+        self.model_access_name = model_access_name
 
 
 async def resolve_model(model_requested: str, body: dict[str, Any] | None = None) -> RouteResult:
@@ -86,6 +88,7 @@ async def resolve_model(model_requested: str, body: dict[str, Any] | None = None
                 adapter,
                 pinned_providers=pinned,
                 route_label=_format_route_label(expanded.provider_name, expanded.mapped_model, pinned),
+                model_access_name=lookup_model,
             )
 
     route = _resolve_wildcard_mapping(lookup_model, client_pinned, config.model_mappings, registry)
@@ -134,6 +137,7 @@ def _resolve_provider_aware(
             route = _build_route_result(lookup_model, actual_key, mapping, None, registry)
             if route is not None:
                 route.provider_aware_match = True
+                route.model_access_name = actual_key
                 return route
 
     return None
@@ -190,6 +194,7 @@ def _build_route_result(
         adapter,
         pinned_providers=pinned,
         route_label=_format_route_label(provider_name, mapped_model, pinned),
+        model_access_name=lookup_model,
     )
 
 

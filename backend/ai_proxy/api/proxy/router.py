@@ -14,6 +14,7 @@ from ai_proxy.api.proxy.request_flow import (
     apply_rate_limit,
     authenticate_proxy_request,
     extract_api_key,
+    resolve_request_provider_key,
     validate_and_route_request,
 )
 from ai_proxy.api.proxy.response_utils import (
@@ -30,7 +31,7 @@ from ai_proxy.api.proxy.streaming import build_streaming_response, stream_error_
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.access import check_model_access
 from ai_proxy.core.json_ordering import parse_json_text, serialize_json_value
-from ai_proxy.core.key_resolution import resolve_provider_key
+from ai_proxy.core.key_resolution import resolve_provider_key as resolve_provider_key
 from ai_proxy.core.modification import apply_modifications
 from ai_proxy.core.routing import RouteResult
 from ai_proxy.core.routing import resolve_model as _resolve_model
@@ -135,10 +136,9 @@ async def chat_completions(request: Request) -> Response:
     if isinstance(request_validation, JSONResponse):
         return request_validation
     model_requested, route = request_validation
-
-    override_api_key: str | None = None
-    if client_api_key:
-        override_api_key = resolve_provider_key(client_api_key, route.provider_name, is_known_key=is_known_key)
+    override_api_key = resolve_request_provider_key(route, client_api_key, is_known_key=is_known_key)
+    if isinstance(override_api_key, JSONResponse):
+        return override_api_key
 
     rate_limit_response = await apply_rate_limit(route.provider_name)
     if rate_limit_response is not None:
@@ -386,12 +386,12 @@ async def _finalize_stream(
 async def list_models(request: Request) -> JSONResponse:
     api_key = extract_api_key(request)
     config = get_app_config()
-    is_valid, key_hash, _is_known = validate_proxy_api_key(api_key, bypass_enabled=config.bypass.enabled)
+    is_valid, key_hash, is_known_key = validate_proxy_api_key(api_key, bypass_enabled=config.bypass.enabled)
     if not is_valid:
         return JSONResponse({"error": {"message": "Invalid API key"}}, status_code=401)
 
     models: list[JsonObject] = []
-    catalog = await get_proxy_model_catalog(config=config)
+    catalog = await get_proxy_model_catalog(config=config, bypass_only=not is_known_key)
     for model_name, entry in catalog.items():
         allowed, _ = check_model_access(key_hash, model_name)
         if not allowed:

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from ai_proxy.adapters.registry import get_adapter_registry
+from ai_proxy.adapters.registry import get_adapter_registry, provider_accepts_key
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.model_mappings import has_glob, parse_mapping
 
@@ -77,6 +77,8 @@ def _normalize_provider_model(provider_name: str, model_payload: JsonObject) -> 
 async def get_proxy_model_catalog(
     config: AppConfig | None = None,
     registry: dict[str, BaseAdapter] | None = None,
+    *,
+    bypass_only: bool = False,
 ) -> dict[str, CatalogModel]:
     config = config or get_app_config()
     registry = registry or get_adapter_registry()
@@ -105,6 +107,12 @@ async def get_proxy_model_catalog(
             metadata=metadata,
         )
 
+    if bypass_only:
+        return {
+            name: entry
+            for name, entry in catalog.items()
+            if provider_accepts_key(registry.get(entry.provider_name), is_known_key=False)
+        }
     return catalog
 
 
@@ -113,17 +121,16 @@ def _expand_wildcard_catalog_entries(
     provider_models: dict[str, _ProviderModelsCacheEntry],
 ) -> dict[str, CatalogModel]:
     catalog: dict[str, CatalogModel] = {}
+    vertex_wildcards: list[tuple[str, str]] = []
 
     for client_model, mapping in config.model_mappings.items():
         provider_name, mapped_model_pattern, pinned = parse_mapping(mapping)
-        if not has_glob(mapped_model_pattern):
-            continue
-
         cache_entry = provider_models.get(provider_name)
         if cache_entry is None:
             continue
 
-        for upstream_model in cache_entry.models:
+        upstream_models = cache_entry.models if has_glob(mapped_model_pattern) else ()
+        for upstream_model in upstream_models:
             upstream_id = upstream_model.get("id")
             if not isinstance(upstream_id, str):
                 continue
@@ -134,6 +141,12 @@ def _expand_wildcard_catalog_entries(
                 upstream_id,
             )
             if expanded_client_model is None:
+                continue
+            if any(
+                fnmatch.fnmatch(expanded_client_model, pattern)
+                and _resolve_catalog_model_name(expanded_client_model, target) is not None
+                for pattern, target in vertex_wildcards
+            ):
                 continue
 
             catalog.setdefault(
@@ -146,6 +159,10 @@ def _expand_wildcard_catalog_entries(
                     metadata=dict(upstream_model),
                 ),
             )
+        # Vertex routes are configured locally because Vertex has no Chat Completions model listing.
+        provider = config.providers.get(provider_name)
+        if provider is not None and provider.type == "vertex_ai" and client_model != "*" and has_glob(client_model):
+            vertex_wildcards.append((client_model, mapped_model_pattern))
 
     return catalog
 

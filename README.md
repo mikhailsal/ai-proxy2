@@ -37,7 +37,7 @@ Resolves an incoming model name to an upstream provider through a **four-stage p
 
 | Priority | Mechanism | Example |
 |---|---|---|
-| **1** | Model name suffix (`+provider`) | `gemini-2.5-flash+google-direct` |
+| **1** | Model name suffix (`+provider`) | `google/gemini-3.5-flash-lite+vertex` |
 | **2** | Body parameters (`provider.order` / `provider.only`) | OpenRouter-style client hints |
 | **3** | Exact model mapping in `config.yml` | `"gpt-4o" → openrouter:openai/gpt-4o` |
 | **4** | Wildcard / glob fallback | `"claude-*"`, `"*"` catch-all |
@@ -48,9 +48,10 @@ Patterns use `fnmatch` glob syntax; matching is **case-insensitive** for provide
 
 ## 🔄 Protocol Normalization
 
-A single `OpenAICompatAdapter` handles multiple providers, each with a different flavour of the OpenAI spec:
+The proxy normalizes OpenAI-compatible requests for each provider:
 
-- **Google AI Studio** — strips unsupported parameters (`frequency_penalty`, `seed`, `top_k`, …), maps `reasoning_effort` → `thinking_config.thinking_level`, auto-enables `stream_options.include_usage` on streaming requests, handles Gemma-4 thinking toggle separately from Gemini
+- **Vertex AI** — uses the proxy's Google ADC, translates Gemini thinking options, and requests token usage on streamed responses by default
+- **Google AI Studio** — strips unsupported parameters (`frequency_penalty`, `seed`, `top_k`, …), maps `reasoning_effort` to `thinking_config.thinking_level`, requests token usage on streamed responses by default, and handles the Gemma 4 thinking toggle separately from Gemini
 - **Fireworks** — rewrites model names to `accounts/fireworks/models/…` prefix, removes unsupported fields, normalises `reasoning.effort` → `reasoning_effort`
 - **Headers** — strips hop-by-hop and proxy headers before forwarding; injects `Accept-Encoding: identity` to prevent compressed responses
 
@@ -59,9 +60,10 @@ A single `OpenAICompatAdapter` handles multiple providers, each with a different
 ## 🛡️ Security
 
 - **In-memory SHA-256 hashing** — plaintext proxy keys are hashed immediately on load; **never stored** in the database, logs, or console output
-- **Per-tenant key isolation (BYOK)** — each proxy key maps to its own set of upstream provider keys in a gitignored `config.secrets.yml`
+- **Per-tenant key isolation (BYOK)** — routes authenticated with provider API keys can map each proxy key to a separate set of upstream keys in a gitignored `config.secrets.yml`
 - **Credential masking in logs** — all stored headers and request bodies are run through a regex masker that redacts any field whose name matches `key|token|secret|password|authorization`
-- **Client key bypass mode** — accepts client-supplied provider keys for direct routing without persisting them
+- **Client key bypass mode** — accepts client-supplied provider keys on routes that support bypass and forwards them without persisting them
+- **Vertex authorization** — requires a registered proxy key and uses the proxy's Google ADC upstream
 
 ---
 
@@ -94,12 +96,14 @@ flowchart TD
         RateLimit["Rate Limiter\nSliding-window queue"]
         Modify["Request Modifier\nParam injection / header rules"]
         Adapter["OpenAI Compat Adapter\nProtocol normalization per provider"]
+        VertexAdapter["Vertex Adapter\nGoogle ADC and request normalization"]
         Logger["Async Log Queue\nnon-blocking enqueue"]
     end
 
     subgraph Providers ["Upstream Providers"]
         OR["OpenRouter"]
         GG["Google AI Studio"]
+        VX["Vertex AI"]
         NV["NVIDIA NIM"]
         FW["Fireworks / others"]
     end
@@ -111,10 +115,12 @@ flowchart TD
     Auth -->|"key valid"| Router
     Router --> RateLimit
     RateLimit --> Modify
-    Modify --> Adapter
+    Modify --> Adapter & VertexAdapter
     Adapter -->|"normalized request"| OR & GG & NV & FW
+    VertexAdapter -->|"normalized request"| VX
     OR & GG & NV & FW -->|"response / SSE stream"| Adapter
-    Adapter --> Logger
+    VX -->|"response / SSE stream"| VertexAdapter
+    Adapter & VertexAdapter --> Logger
     Logger -.->|"batch write\nevery 5s"| DB
     DB --> UI
 ```
@@ -173,7 +179,7 @@ cp .env.example .env
 ```env
 POSTGRES_PASSWORD=your-secure-password
 OPENROUTER_API_KEY=sk-or-v1-...
-GEMINI_API_KEY=your-gemini-api-key
+GOOGLE_CLOUD_PROJECT=your-google-cloud-project
 ```
 
 ### 2. Configure secrets
@@ -200,17 +206,50 @@ providers:
   openrouter:
     type: openai_compatible
     endpoint: https://openrouter.ai/api/v1
-  google:
-    type: openai_compatible
-    endpoint: https://generativelanguage.googleapis.com/v1beta/openai
-    api_key_env: GEMINI_API_KEY
+  vertex:
+    type: vertex_ai
+    endpoint: "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi"
 
 model_mappings:
-  "gpt-4o":                           "openrouter:openai/gpt-4o"
-  "claude-*":                         "openrouter:anthropic/claude-3.5-sonnet"
-  "gemini-2.5-flash+google-direct":   "google:gemini-2.5-flash"
-  "*":                                "openrouter:*"
+  "gpt-4o": "openrouter:openai/gpt-4o"
+  "claude-*": "openrouter:anthropic/claude-3.5-sonnet"
+  "google/*": "vertex:google/*"
+  "*": "openrouter:*"
 ```
+
+### Run Gemini on Vertex AI
+
+Enable `aiplatform.googleapis.com` in the Google Cloud project you want to bill. Set `GOOGLE_CLOUD_PROJECT` in the proxy environment. The `vertex` provider uses the project in its global Vertex AI endpoint.
+
+Set up Application Default Credentials (ADC) for the proxy process. For local development, use `gcloud auth application-default login`. On a server, grant the proxy's service account a role that includes `aiplatform.endpoints.predict` in the target project. [ADC setup](https://docs.cloud.google.com/docs/authentication/provide-credentials-adc) · [Vertex AI permissions](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/access-control)
+
+With Docker Compose, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_APPLICATION_CREDENTIALS=/run/google/adc.json` in the proxy's `.env`. Mount the ADC file from outside the checkout in your Compose override. The backend's container user needs read access to the file.
+
+```yaml
+services:
+  backend:
+    volumes:
+      - /absolute/path/to/google-adc.json:/run/google/adc.json:ro
+```
+
+Recreate the backend with the Compose override to load the mount and environment. Send `google/gemini-3.5-flash-lite` to `/v1/chat/completions` with a key registered in `api_keys`. In the request inspector, look for provider `vertex` and model `google/gemini-3.5-flash-lite`.
+
+The `google/*` wildcard defaults to Vertex. Older Gemini names map to supported successors in `config.yml`, including requests with legacy `+google-direct` or `+ai-studio` suffixes. `/v1/models` lists the explicit Vertex mappings for clients with registered proxy keys. Other Google names can be requested directly through `google/*`, subject to availability in the project and location. The managed Gemma 4 26B A4B route uses `google/gemma-4-26b-a4b-it-maas`. Its `:free` compatibility alias uses the project's Vertex billing.
+
+`google/gemma-4-31b-it` uses OpenRouter and accepts its provider selectors. The `google/gemma-4-31b-it:free` alias uses OpenRouter's free model ID. Its `+ai-studio` variant and requests with `ai-studio` in `provider.order` use Google AI Studio. Configure `GEMINI_API_KEY` or a `google` provider key mapping for the direct route. AI Studio applies its own quota and billing tier. Older Gemma 2 27B and Gemma 3 4B, 12B, and 27B also use OpenRouter. Explicit NVIDIA aliases use NVIDIA and depend on model availability there.
+
+#### Select a Vertex route
+
+Carbon uses the EU endpoint by default. To select a route explicitly, use one of these model names or send `google/gemini-4-carbon` with `vertex-eu`, `vertex-global`, or `vertex-us` in `provider.order`. Use `provider.only` for a strict location restriction. If the selected Vertex provider or its alias falls outside that list, the proxy returns `404` before sending the request to Google.
+
+| Model name | Vertex location | Provider in the inspector |
+|---|---|---|
+| `google/gemini-4-carbon` | `eu` | `vertex-eu` |
+| `google/gemini-4-carbon+vertex-eu` | `eu` | `vertex-eu` |
+| `google/gemini-4-carbon+vertex-global` | `global` | `vertex` |
+| `google/gemini-4-carbon+vertex-us` | `us` | `vertex-us` |
+
+The routes target the same Google Cloud project and authenticate with the proxy's ADC. The proxy checks access to the submitted model name and the resolved routing name when they differ. The latter is the configured route alias or the model name without an unconfigured suffix. Configure route aliases for other models in `model_mappings`. For example, `"google/gemini-3.5-flash+vertex-eu": "vertex-eu:google/gemini-3.5-flash"` adds a selectable EU route. [Vertex endpoints](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations#multi-region-endpoints)
 
 ---
 

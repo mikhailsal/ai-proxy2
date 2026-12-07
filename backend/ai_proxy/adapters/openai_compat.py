@@ -73,16 +73,16 @@ class OpenAICompatAdapter(BaseAdapter):
             prepared.pop(param, None)
 
         include = prepared.pop("include", None)
-        if _google_include_requests_thoughts(include):
-            thinking_config = _ensure_google_thinking_config(prepared)
+        if google_include_requests_thoughts(include):
+            thinking_config = ensure_google_thinking_config(prepared)
             thinking_config["include_thoughts"] = True
 
         reasoning = prepared.pop("reasoning", None)
         reasoning_effort = prepared.pop("reasoning_effort", None)
-        standard_reasoning_effort = _extract_google_reasoning_effort(reasoning, reasoning_effort)
+        standard_reasoning_effort = extract_google_reasoning_effort(reasoning, reasoning_effort)
         if standard_reasoning_effort and not _google_has_explicit_thinking_level(prepared):
             if _google_is_gemma_thinking_toggle_model(prepared.get("model")):
-                thinking_config = _ensure_google_thinking_config(prepared)
+                thinking_config = ensure_google_thinking_config(prepared)
                 thinking_config["thinking_level"] = _map_google_gemma_reasoning_effort(standard_reasoning_effort)
             elif _google_supports_reasoning_effort(prepared.get("model")):
                 prepared["reasoning_effort"] = standard_reasoning_effort
@@ -225,7 +225,7 @@ def parse_sse_chunk(chunk_bytes: bytes) -> JsonObject | None:
         return None
 
 
-def _google_include_requests_thoughts(include_value: Any) -> bool:
+def google_include_requests_thoughts(include_value: Any) -> bool:
     if not isinstance(include_value, list):
         return False
 
@@ -246,7 +246,7 @@ def _google_is_gemma_thinking_toggle_model(model_name: Any) -> bool:
     return isinstance(model_name, str) and model_name.startswith("gemma-4-")
 
 
-def _extract_google_reasoning_effort(reasoning_value: Any, reasoning_effort_value: Any) -> str | None:
+def extract_google_reasoning_effort(reasoning_value: Any, reasoning_effort_value: Any) -> str | None:
     if isinstance(reasoning_value, dict):
         effort = reasoning_value.get("effort")
         if isinstance(effort, str) and effort:
@@ -263,22 +263,24 @@ def _map_google_gemma_reasoning_effort(reasoning_effort: str) -> str:
 
 
 def _google_has_explicit_thinking_level(request_body: dict[str, Any]) -> bool:
+    thinking_config = get_google_thinking_config(request_body)
+    return thinking_config is not None and ("thinking_level" in thinking_config or "thinking_budget" in thinking_config)
+
+
+def get_google_thinking_config(request_body: dict[str, Any]) -> dict[str, Any] | None:
     extra_body = request_body.get("extra_body")
     if not isinstance(extra_body, dict):
-        return False
+        return None
 
     google_config = extra_body.get("google")
     if not isinstance(google_config, dict):
-        return False
+        return None
 
     thinking_config = google_config.get("thinking_config")
-    if not isinstance(thinking_config, dict):
-        return False
-
-    return "thinking_level" in thinking_config or "thinking_budget" in thinking_config
+    return thinking_config if isinstance(thinking_config, dict) else None
 
 
-def _ensure_google_thinking_config(request_body: dict[str, Any]) -> dict[str, Any]:
+def ensure_google_thinking_config(request_body: dict[str, Any]) -> dict[str, Any]:
     extra_body = request_body.get("extra_body")
     if not isinstance(extra_body, dict):
         extra_body = {}

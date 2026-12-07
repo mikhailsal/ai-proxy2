@@ -18,6 +18,15 @@ providers:
   kilocode:
     type: openai_compatible
     endpoint: https://api.kilo.ai/api/openrouter
+  vertex:
+    type: vertex_ai
+    endpoint: "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi"
+  vertex-eu:
+    type: vertex_ai
+    endpoint: "https://aiplatform.eu.rep.googleapis.com/v1/projects/{project}/locations/eu/endpoints/openapi"
+  vertex-us:
+    type: vertex_ai
+    endpoint: "https://aiplatform.us.rep.googleapis.com/v1/projects/{project}/locations/us/endpoints/openapi"
   google:
     type: openai_compatible
     endpoint: https://generativelanguage.googleapis.com/v1beta/openai
@@ -32,6 +41,7 @@ model_mappings:
   "x-ai/grok-*": "openrouter:x-ai/grok-*"
   "openai/*": "openrouter:openai/*"
   "anthropic/*": "openrouter:anthropic/*"
+  "google/*": "vertex:google/*"
   "*": "openrouter:*"
   # Benchmark models: use OpenRouter while Kilo credits are depleted.
   "anthropic/claude-fable-5.1": "openrouter:anthropic/claude-fable-5.1"
@@ -71,39 +81,41 @@ model_mappings:
   "anthropic/claude-opus-4.8": "openrouter:anthropic/claude-opus-4.8"
   "anthropic/claude-haiku-4.5": "openrouter:anthropic/claude-haiku-4.5"
   "anthropic/claude-fable-5": "openrouter:anthropic/claude-fable-5"
-  # Google
+  # Google Cloud Vertex AI
+  "google/gemini-3.5-flash-lite": "vertex:google/gemini-3.5-flash-lite"
+  "google/gemini-3.5-flash-lite+vertex": "vertex:google/gemini-3.5-flash-lite"
+  "google/gemini-3.5-flash": "vertex:google/gemini-3.5-flash"
+  "google/gemini-3.8-flash": "vertex:google/gemini-3.8-flash"
+  "google/gemini-3.7-flash": "vertex:google/gemini-3.7-flash"
+  "google/gemini-3-flash-preview": "vertex:google/gemini-3-flash-preview"
+  "google/gemini-3.1-pro-preview": "vertex:google/gemini-3.1-pro-preview"
+  "google/gemini-3.1-flash-lite": "vertex:google/gemini-3.1-flash-lite"
+  "google/gemini-4-carbon": "vertex-eu:google/gemini-4-carbon"
+  "google/gemini-4-carbon+vertex-eu": "vertex-eu:google/gemini-4-carbon"
+  "google/gemini-4-carbon+vertex-global": "vertex:google/gemini-4-carbon"
+  "google/gemini-4-carbon+vertex-us": "vertex-us:google/gemini-4-carbon"
 
-  # Direct Google AI Studio aliases keep the default routes unchanged.
-  "google/gemini-2.5-flash-lite+google-direct": "google:gemini-2.5-flash-lite"
-  "google/gemini-2.5-flash+google-direct": "google:gemini-2.5-flash"
-  "google/gemini-3-flash-preview+google-direct": "google:gemini-3-flash-preview"
-  "google/gemini-3-pro-preview+google-direct": "google:gemini-3-pro-preview"
+  # Compatibility names for Gemini versions unavailable on this Vertex endpoint.
+  "google/gemini-2.5-flash-lite": "vertex:google/gemini-3.5-flash-lite"
+  "google/gemini-2.5-flash-lite-preview-09-2025": "vertex:google/gemini-3.5-flash-lite"
+  "google/gemini-2.5-flash": "vertex:google/gemini-3.5-flash"
+  "google/gemini-3-pro-preview": "vertex:google/gemini-3.1-pro-preview"
+  "google/gemini-3.1-flash-lite-preview": "vertex:google/gemini-3.1-flash-lite"
 
+  # Managed Gemma. The 26B :free compatibility alias also uses Vertex billing.
+  "google/gemma-4-26b-a4b-it": "vertex:google/gemma-4-26b-a4b-it-maas"
+  "google/gemma-4-26b-a4b-it-maas": "vertex:google/gemma-4-26b-a4b-it-maas"
+  "google/gemma-4-26b-a4b-it:free": "vertex:google/gemma-4-26b-a4b-it-maas"
 
-  "google/gemini-2.5-flash-lite+google-ai-studio": "google:gemini-2.5-flash-lite"
-  "google/gemini-2.5-flash-lite": "openrouter:google/gemini-2.5-flash-lite"
-
-  "google/gemini-2.5-flash-lite-preview-09-2025": "openrouter:google/gemini-2.5-flash-lite-preview-09-2025" #only in vertex
-
-  "google/gemini-2.5-flash": "openrouter:google/gemini-2.5-flash"
-  "google/gemini-3-flash-preview": "openrouter:google/gemini-3-flash-preview"
-  "google/gemini-3-pro-preview": "openrouter:google/gemini-3-pro-preview"
-  "google/gemini-3.1-pro-preview": "openrouter:google/gemini-3.1-pro-preview"
-  "google/gemini-3.1-flash-lite-preview": "openrouter:google/gemini-3.1-flash-lite"
-  "google/gemini-3.1-flash-lite+ai-studio": "google:gemini-3.1-flash-lite"
-  "google/gemini-3.1-flash-lite+google-direct": "google:gemini-3.1-flash-lite"
-  "google/gemini-3.5-flash": "openrouter:google/gemini-3.5-flash"
-  "google/gemini-4-carbon": "openrouter:google/gemini-4-carbon"
-
-  #gemma
-  "google/gemma-3-27b-it": "openrouter:google/gemma-3-27b-it"
-  "google/gemma-3-31b-it": "openrouter:google/gemma-3-31b-it"
-  "google/gemma-4-31b-it+nim": "nvidia:google/gemma-4-31b-it"
-  "google/gemma-4-*": "openrouter:google/gemma-4-*"
+  # Gemma models without a managed Vertex endpoint.
+  "google/gemma-4-31b-it": "openrouter:google/gemma-4-31b-it"
   "google/gemma-4-31b-it:free": "openrouter:google/gemma-4-31b-it:free"
-  "google/gemma-4-26b-a4b-it:free": "openrouter:google/gemma-4-26b-a4b-it:free"
   "google/gemma-4-31b-it:free+ai-studio": "google:gemma-4-31b-it"
-  "google/gemma-4-26b-a4b-it:free+ai-studio": "google:gemma-4-26b-a4b-it"
+  "google/gemma-4-31b-it+nim": "nvidia:google/gemma-4-31b-it"
+  "google/gemma-2-27b-it": "openrouter:google/gemma-2-27b-it"
+  "google/gemma-3-4b-it": "openrouter:google/gemma-3-4b-it"
+  "google/gemma-3-12b-it": "openrouter:google/gemma-3-12b-it"
+  "google/gemma-3-27b-it": "openrouter:google/gemma-3-27b-it"
 
   # Meta
   "meta-llama/llama-4-scout": "openrouter:meta-llama/llama-4-scout"
@@ -399,7 +411,7 @@ model_mappings:
   "kilocode/openrouter/free": "kilocode:openrouter/free"
   "kilocode/openai/gpt-5-nano": "kilocode:openai/gpt-5-nano"
   "kilocode/openai/gpt-4o-mini": "kilocode:openai/gpt-4o-mini"
-  "kilocode/google/gemini-2.5-flash-lite": "kilocode:google/gemini-2.5-flash-lite"
+  "kilocode/google/gemini-2.5-flash-lite": "vertex:google/gemini-3.5-flash-lite"
   "kilocode/deepseek/deepseek-v3.2": "kilocode:deepseek/deepseek-v3.2"
   "kilocode/meta-llama/llama-4-scout": "kilocode:meta-llama/llama-4-scout"
   "kilocode/qwen/qwen3-coder": "kilocode:qwen/qwen3-coder"
@@ -423,9 +435,9 @@ response:
 # the proxy by sending their own provider API key directly.
 # Their key is forwarded as-is to the upstream provider.
 #
-# Configured (known) keys ALWAYS take priority — if a client sends a
-# key that matches api_keys, the proxy uses key_mappings to resolve
-# the upstream key, regardless of whether bypass is on or off.
+# Configured keys take priority. On routes authenticated with provider API keys,
+# the proxy uses key_mappings for known clients. Vertex requires a configured
+# proxy key and uses the proxy's Google ADC for upstream authentication.
 #
 # Set to false to reject all unknown keys (only api_keys are accepted).
 bypass:

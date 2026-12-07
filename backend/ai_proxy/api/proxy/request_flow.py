@@ -7,8 +7,11 @@ from typing import TypeVar, cast
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from ai_proxy.adapters.registry import provider_accepts_key
+from ai_proxy.adapters.vertex import VertexAdapter
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.access import check_model_access
+from ai_proxy.core.key_resolution import resolve_provider_key
 from ai_proxy.core.rate_limiter import get_rate_limiter
 from ai_proxy.core.routing import RouteResult, resolve_model
 from ai_proxy.security.auth import validate_proxy_api_key
@@ -56,7 +59,41 @@ async def validate_and_route_request(body: JsonObject, key_hash: str) -> tuple[s
     except ValueError as error:
         return JSONResponse({"error": {"message": str(error)}}, status_code=404)
 
+    access_name = route.model_access_name if isinstance(route.adapter, VertexAdapter) else None
+    if access_name and access_name != model_requested:
+        allowed, reason = check_access(key_hash, access_name)
+        if not allowed:
+            return JSONResponse({"error": {"message": reason}}, status_code=403)
+    if isinstance(route.adapter, VertexAdapter) and not _vertex_route_matches_provider_only(body, route):
+        message = "No Vertex route for this model matches provider.only"
+        return JSONResponse({"error": {"message": message}}, status_code=404)
+
     return model_requested, route
+
+
+def _vertex_route_matches_provider_only(body: JsonObject, route: RouteResult) -> bool:
+    provider = body.get("provider")
+    only = provider.get("only") if isinstance(provider, dict) else None
+    if not isinstance(only, list):
+        return True
+
+    allowed = {slug.lower() for slug in only if isinstance(slug, str) and slug}
+    if not allowed or route.provider_name.lower() in allowed:
+        return True
+
+    alias = route.model_access_name
+    return bool(route.provider_aware_match and alias and alias.rpartition("+")[2].lower() in allowed)
+
+
+def resolve_request_provider_key(
+    route: RouteResult, client_key: str, *, is_known_key: bool
+) -> str | JSONResponse | None:
+    if not provider_accepts_key(route.adapter, is_known_key=is_known_key):
+        return JSONResponse({"error": {"message": "Vertex AI requires a configured proxy API key"}}, status_code=403)
+    if isinstance(route.adapter, VertexAdapter) or not client_key:
+        return None
+    lookup = _router_override("resolve_provider_key", resolve_provider_key)
+    return lookup(client_key, route.provider_name, is_known_key=is_known_key)
 
 
 async def apply_rate_limit(provider_name: str) -> JSONResponse | None:

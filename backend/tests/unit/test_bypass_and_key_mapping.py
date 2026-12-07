@@ -450,7 +450,7 @@ async def test_list_models_with_bypass_accepts_any_key(monkeypatch: pytest.Monke
     monkeypatch.setattr(proxy_router, "get_app_config", lambda: bypass_config)
     monkeypatch.setattr(proxy_router, "check_model_access", lambda _hash, _model: (True, ""))
 
-    async def fake_catalog(*, config=None):
+    async def fake_catalog(*, config=None, bypass_only=False):
         return {
             "test-model": CatalogModel(
                 client_model="test-model",
