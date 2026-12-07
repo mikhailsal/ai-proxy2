@@ -14,6 +14,7 @@ from ai_proxy.api.proxy.request_flow import (
     apply_rate_limit,
     authenticate_proxy_request,
     extract_api_key,
+    resolve_request_provider_key,
     validate_and_route_request,
 )
 from ai_proxy.api.proxy.response_utils import (
@@ -30,7 +31,7 @@ from ai_proxy.api.proxy.streaming import build_streaming_response, stream_error_
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.access import check_model_access
 from ai_proxy.core.json_ordering import parse_json_text, serialize_json_value
-from ai_proxy.core.key_resolution import resolve_provider_key
+from ai_proxy.core.key_resolution import resolve_provider_key as resolve_provider_key
 from ai_proxy.core.modification import apply_modifications
 from ai_proxy.core.routing import RouteResult
 from ai_proxy.core.routing import resolve_model as _resolve_model
@@ -135,10 +136,9 @@ async def chat_completions(request: Request) -> Response:
     if isinstance(request_validation, JSONResponse):
         return request_validation
     model_requested, route = request_validation
-
-    override_api_key: str | None = None
-    if client_api_key:
-        override_api_key = resolve_provider_key(client_api_key, route.provider_name, is_known_key=is_known_key)
+    override_api_key = resolve_request_provider_key(route, client_api_key, is_known_key=is_known_key)
+    if isinstance(override_api_key, JSONResponse):
+        return override_api_key
 
     rate_limit_response = await apply_rate_limit(route.provider_name)
     if rate_limit_response is not None:

@@ -6,6 +6,7 @@ import structlog
 
 from ai_proxy.adapters.base import BaseAdapter
 from ai_proxy.adapters.openai_compat import OpenAICompatAdapter
+from ai_proxy.adapters.vertex import VertexAdapter
 from ai_proxy.config.settings import AppConfig
 
 logger = structlog.get_logger()
@@ -20,6 +21,10 @@ def build_registry(config: AppConfig) -> dict[str, BaseAdapter]:
     _registry = {}
     invalidate_model_catalog()
     for name, prov in config.providers.items():
+        if prov.type == "vertex_ai":
+            _registry[name] = VertexAdapter(name, prov.endpoint, headers=prov.headers, timeout=prov.timeout)
+            continue
+
         api_key = None
         if prov.api_key_env:
             api_key = os.environ.get(prov.api_key_env)

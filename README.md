@@ -100,6 +100,7 @@ flowchart TD
     subgraph Providers ["Upstream Providers"]
         OR["OpenRouter"]
         GG["Google AI Studio"]
+        VX["Vertex AI"]
         NV["NVIDIA NIM"]
         FW["Fireworks / others"]
     end
@@ -112,8 +113,8 @@ flowchart TD
     Router --> RateLimit
     RateLimit --> Modify
     Modify --> Adapter
-    Adapter -->|"normalized request"| OR & GG & NV & FW
-    OR & GG & NV & FW -->|"response / SSE stream"| Adapter
+    Adapter -->|"normalized request"| OR & GG & VX & NV & FW
+    OR & GG & VX & NV & FW -->|"response / SSE stream"| Adapter
     Adapter --> Logger
     Logger -.->|"batch write\nevery 5s"| DB
     DB --> UI
@@ -211,6 +212,23 @@ model_mappings:
   "gemini-2.5-flash+google-direct":   "google:gemini-2.5-flash"
   "*":                                "openrouter:*"
 ```
+
+### Run Gemini on Vertex AI
+
+Enable `aiplatform.googleapis.com` in the Google Cloud project you want to bill. Set `GOOGLE_CLOUD_PROJECT` in the proxy environment. The `vertex` provider uses the project in its global Vertex AI endpoint.
+
+Set up Application Default Credentials (ADC) for the proxy process. For local development, use `gcloud auth application-default login`. On a server, grant the proxy's service account a role that includes `aiplatform.endpoints.predict` in the target project. [ADC setup](https://docs.cloud.google.com/docs/authentication/provide-credentials-adc) · [Vertex AI permissions](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/access-control)
+
+With Docker Compose, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_APPLICATION_CREDENTIALS=/run/google/adc.json` in the proxy's `.env`. Mount the ADC file from outside the checkout in your Compose override. The backend's container user needs read access to the file.
+
+```yaml
+services:
+  backend:
+    volumes:
+      - /absolute/path/to/google-adc.json:/run/google/adc.json:ro
+```
+
+Recreate the backend with the Compose override to load the mount and environment. Send `google/gemini-3.5-flash-lite+vertex` to `/v1/chat/completions` with a key registered in `api_keys`. The route uses the proxy's Google identity and refreshes its access token automatically. In the request inspector, look for provider `vertex` and model `google/gemini-3.5-flash-lite`. Use Cloud Billing to confirm how credits apply to the request.
 
 ---
 

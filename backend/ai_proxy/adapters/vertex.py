@@ -1,0 +1,127 @@
+"""Vertex AI Chat Completions authenticated with Google ADC."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+from functools import partial
+from typing import TYPE_CHECKING, Any, cast
+
+import google.auth
+import httpx
+from google.auth.credentials import TokenState
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request
+from requests import Session
+
+from ai_proxy.adapters.openai_compat import OpenAICompatAdapter
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from google.auth.credentials import Credentials
+    from google.auth.transport import Response as AuthResponse
+
+    from ai_proxy.adapters.base import ProviderResponse, ProviderStreamResponse
+    from ai_proxy.types import JsonObject
+
+_CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+_ENDPOINT = re.compile(
+    r"https://(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com/v1/"
+    r"projects/[a-z0-9][a-z0-9-]*/locations/[a-z0-9-]+/endpoints/openapi"
+)
+
+
+class VertexAdapter(OpenAICompatAdapter):
+    def __init__(
+        self,
+        provider_name: str,
+        endpoint_url: str,
+        headers: dict[str, str] | None = None,
+        timeout: int = 120,
+    ) -> None:
+        project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+        super().__init__(provider_name, endpoint_url.replace("{project}", project), None, headers, timeout)
+        self._adc: Credentials | None = None
+        self._refresh_task: asyncio.Task[str | None] | None = None
+
+    def _refresh_token(self) -> str | None:
+        try:
+            credentials = self._adc
+            if credentials is None:
+                credentials, _ = google.auth.default(scopes=[_CLOUD_SCOPE])
+                self._adc = credentials
+            with Session() as session:
+                refresh = cast("Callable[[Callable[..., AuthResponse]], None]", credentials.refresh)
+                refresh(partial(Request(session), timeout=10))
+        except (GoogleAuthError, OSError):
+            return None
+        token = credentials.token
+        return token if isinstance(token, str) else None
+
+    async def _access_token(self, rejected_token: str | None = None) -> str:
+        if _ENDPOINT.fullmatch(self.endpoint_url) is None:
+            message = "Invalid Vertex AI endpoint. Check GOOGLE_CLOUD_PROJECT and the provider endpoint."
+            raise httpx.RequestError(message)
+        refresh_task = self._refresh_task
+        if refresh_task is None or refresh_task.done():
+            credentials = self._adc
+            if credentials is not None and credentials.token_state is TokenState.FRESH:
+                token = credentials.token
+                if isinstance(token, str) and token and token != rejected_token:
+                    return token
+            refresh_task = asyncio.create_task(asyncio.to_thread(self._refresh_token))
+            self._refresh_task = refresh_task
+        # One disconnected client must not cancel the refresh shared with other callers.
+        token = await asyncio.shield(refresh_task)
+        if not isinstance(token, str) or not token:
+            message = "Vertex AI authentication failed. Check the proxy's Google ADC configuration."
+            raise httpx.RequestError(message)
+        return token
+
+    def _build_headers(self, headers: dict[str, str], *, override_api_key: str | None = None) -> dict[str, str]:
+        # Requests use the proxy's Google identity, so clients cannot set upstream control headers.
+        accepted = {key: value for key, value in headers.items() if key.lower() == "accept"}
+        prepared = {
+            key: value
+            for key, value in super()._build_headers(accepted).items()
+            if key.lower() != "authorization" and not key.lower().startswith("x-goog-")
+        }
+        if override_api_key:
+            prepared["Authorization"] = f"Bearer {override_api_key}"
+        return prepared
+
+    def _prepare_request_body(self, request_body: dict[str, Any]) -> dict[str, Any]:
+        prepared = dict(request_body)
+        prepared.pop("provider", None)
+        if prepared.get("stream"):
+            options = prepared.get("stream_options")
+            options = dict(options) if isinstance(options, dict) else {}
+            options.setdefault("include_usage", True)
+            prepared["stream_options"] = options
+        return prepared
+
+    async def chat_completions(
+        self, request_body: dict[str, Any], headers: dict[str, str], *, override_api_key: str | None = None
+    ) -> ProviderResponse:
+        token = await self._access_token()
+        response = await super().chat_completions(request_body, headers, override_api_key=token)
+        if response.status_code == 401:
+            token = await self._access_token(rejected_token=token)
+            response = await super().chat_completions(request_body, headers, override_api_key=token)
+        return response
+
+    async def stream_chat_completions(
+        self, request_body: dict[str, Any], headers: dict[str, str], *, override_api_key: str | None = None
+    ) -> ProviderStreamResponse:
+        token = await self._access_token()
+        response = await super().stream_chat_completions(request_body, headers, override_api_key=token)
+        if response.status_code == 401:
+            token = await self._access_token(rejected_token=token)
+            response = await super().stream_chat_completions(request_body, headers, override_api_key=token)
+        return response
+
+    async def list_models(self) -> list[JsonObject]:
+        # Vertex Chat Completions exposes models through explicit proxy mappings.
+        return []
