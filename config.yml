@@ -27,6 +27,10 @@ providers:
   vertex-us:
     type: vertex_ai
     endpoint: "https://aiplatform.us.rep.googleapis.com/v1/projects/{project}/locations/us/endpoints/openapi"
+  google:
+    type: openai_compatible
+    endpoint: https://generativelanguage.googleapis.com/v1beta/openai
+    api_key_env: GEMINI_API_KEY
   fireworks:
     type: openai_compatible
     endpoint: https://api.fireworks.ai/inference/v1
@@ -98,11 +102,20 @@ model_mappings:
   "google/gemini-3-pro-preview": "vertex:google/gemini-3.1-pro-preview"
   "google/gemini-3.1-flash-lite-preview": "vertex:google/gemini-3.1-flash-lite"
 
-  # Managed Gemma. Old :free aliases also use the project's Vertex billing.
+  # Managed Gemma. The 26B :free compatibility alias also uses Vertex billing.
   "google/gemma-4-26b-a4b-it": "vertex:google/gemma-4-26b-a4b-it-maas"
   "google/gemma-4-26b-a4b-it-maas": "vertex:google/gemma-4-26b-a4b-it-maas"
   "google/gemma-4-26b-a4b-it:free": "vertex:google/gemma-4-26b-a4b-it-maas"
-  "google/gemma-4-31b-it:free": "vertex:google/gemma-4-31b-it"
+
+  # Gemma models without a managed Vertex endpoint.
+  "google/gemma-4-31b-it": "openrouter:google/gemma-4-31b-it"
+  "google/gemma-4-31b-it:free": "openrouter:google/gemma-4-31b-it:free"
+  "google/gemma-4-31b-it:free+ai-studio": "google:gemma-4-31b-it"
+  "google/gemma-4-31b-it+nim": "nvidia:google/gemma-4-31b-it"
+  "google/gemma-2-27b-it": "openrouter:google/gemma-2-27b-it"
+  "google/gemma-3-4b-it": "openrouter:google/gemma-3-4b-it"
+  "google/gemma-3-12b-it": "openrouter:google/gemma-3-12b-it"
+  "google/gemma-3-27b-it": "openrouter:google/gemma-3-27b-it"
 
   # Meta
   "meta-llama/llama-4-scout": "openrouter:meta-llama/llama-4-scout"
@@ -229,17 +242,17 @@ model_mappings:
   "nvidia/deepseek-ai/deepseek-v4-flash": "nvidia:deepseek-ai/deepseek-v4-flash"
   "nvidia/deepseek-ai/deepseek-v4-pro": "nvidia:deepseek-ai/deepseek-v4-pro"
   # Google (Gemma)
-  "nvidia/google/codegemma-1.1-7b": "vertex:google/codegemma-1.1-7b"
-  "nvidia/google/gemma-2-27b-it": "vertex:google/gemma-2-27b-it"
-  "nvidia/google/gemma-2-2b-it": "vertex:google/gemma-2-2b-it"
-  "nvidia/google/gemma-2-9b-it": "vertex:google/gemma-2-9b-it"
-  "nvidia/google/gemma-3-12b-it": "vertex:google/gemma-3-12b-it"
-  "nvidia/google/gemma-3-1b-it": "vertex:google/gemma-3-1b-it"
-  "nvidia/google/gemma-3-27b-it": "vertex:google/gemma-3-27b-it"
-  "nvidia/google/gemma-3-4b-it": "vertex:google/gemma-3-4b-it"
-  "nvidia/google/gemma-3n-e2b-it": "vertex:google/gemma-3n-e2b-it"
-  "nvidia/google/gemma-3n-e4b-it": "vertex:google/gemma-3n-e4b-it"
-  "nvidia/google/gemma-4-31b-it": "vertex:google/gemma-4-31b-it"
+  "nvidia/google/codegemma-1.1-7b": "nvidia:google/codegemma-1.1-7b"
+  "nvidia/google/gemma-2-27b-it": "nvidia:google/gemma-2-27b-it"
+  "nvidia/google/gemma-2-2b-it": "nvidia:google/gemma-2-2b-it"
+  "nvidia/google/gemma-2-9b-it": "nvidia:google/gemma-2-9b-it"
+  "nvidia/google/gemma-3-12b-it": "nvidia:google/gemma-3-12b-it"
+  "nvidia/google/gemma-3-1b-it": "nvidia:google/gemma-3-1b-it"
+  "nvidia/google/gemma-3-27b-it": "nvidia:google/gemma-3-27b-it"
+  "nvidia/google/gemma-3-4b-it": "nvidia:google/gemma-3-4b-it"
+  "nvidia/google/gemma-3n-e2b-it": "nvidia:google/gemma-3n-e2b-it"
+  "nvidia/google/gemma-3n-e4b-it": "nvidia:google/gemma-3n-e4b-it"
+  "nvidia/google/gemma-4-31b-it": "nvidia:google/gemma-4-31b-it"
 
   # GoTo Company
   "nvidia/gotocompany/gemma-2-9b-cpt-sahabatai-instruct": "nvidia:gotocompany/gemma-2-9b-cpt-sahabatai-instruct"

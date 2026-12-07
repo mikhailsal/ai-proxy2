@@ -51,7 +51,7 @@ Patterns use `fnmatch` glob syntax; matching is **case-insensitive** for provide
 The proxy normalizes OpenAI-compatible requests for each provider:
 
 - **Vertex AI** — uses the proxy's Google ADC, translates Gemini thinking options, and requests token usage on streamed responses by default
-- **Custom Google AI Studio providers** — strip unsupported parameters (`frequency_penalty`, `seed`, `top_k`, …), map `reasoning_effort` to `thinking_config.thinking_level`, request token usage on streamed responses by default, and handle the Gemma 4 thinking toggle separately from Gemini
+- **Google AI Studio** — strips unsupported parameters (`frequency_penalty`, `seed`, `top_k`, …), maps `reasoning_effort` to `thinking_config.thinking_level`, requests token usage on streamed responses by default, and handles the Gemma 4 thinking toggle separately from Gemini
 - **Fireworks** — rewrites model names to `accounts/fireworks/models/…` prefix, removes unsupported fields, normalises `reasoning.effort` → `reasoning_effort`
 - **Headers** — strips hop-by-hop and proxy headers before forwarding; injects `Accept-Encoding: identity` to prevent compressed responses
 
@@ -102,6 +102,7 @@ flowchart TD
 
     subgraph Providers ["Upstream Providers"]
         OR["OpenRouter"]
+        GG["Google AI Studio"]
         VX["Vertex AI"]
         NV["NVIDIA NIM"]
         FW["Fireworks / others"]
@@ -115,9 +116,9 @@ flowchart TD
     Router --> RateLimit
     RateLimit --> Modify
     Modify --> Adapter & VertexAdapter
-    Adapter -->|"normalized request"| OR & NV & FW
+    Adapter -->|"normalized request"| OR & GG & NV & FW
     VertexAdapter -->|"normalized request"| VX
-    OR & NV & FW -->|"response / SSE stream"| Adapter
+    OR & GG & NV & FW -->|"response / SSE stream"| Adapter
     VX -->|"response / SSE stream"| VertexAdapter
     Adapter & VertexAdapter --> Logger
     Logger -.->|"batch write\nevery 5s"| DB
@@ -233,7 +234,9 @@ services:
 
 Recreate the backend with the Compose override to load the mount and environment. Send `google/gemini-3.5-flash-lite` to `/v1/chat/completions` with a key registered in `api_keys`. In the request inspector, look for provider `vertex` and model `google/gemini-3.5-flash-lite`.
 
-The default configuration sends `google/*` and existing Google aliases to Vertex. Older Gemini names map to supported successors in `config.yml`, including requests with legacy `+google-direct` or `+ai-studio` suffixes. `/v1/models` lists the explicit Vertex mappings. Other Google names can be requested directly through `google/*`, subject to availability in the project and location. The managed Gemma route uses `google/gemma-4-26b-a4b-it-maas`. Older Gemma aliases still go to Vertex and can return `404` when the model lacks a managed endpoint. Google aliases with a `:free` suffix use the project's Vertex billing when a request succeeds.
+The `google/*` wildcard defaults to Vertex. Older Gemini names map to supported successors in `config.yml`, including requests with legacy `+google-direct` or `+ai-studio` suffixes. `/v1/models` lists the explicit Vertex mappings. Other Google names can be requested directly through `google/*`, subject to availability in the project and location. The managed Gemma 4 26B A4B route uses `google/gemma-4-26b-a4b-it-maas`. Its `:free` compatibility alias uses the project's Vertex billing.
+
+`google/gemma-4-31b-it` uses OpenRouter and accepts its provider selectors. The `google/gemma-4-31b-it:free` alias uses OpenRouter's free model ID. Its `+ai-studio` variant and requests with `ai-studio` in `provider.order` use Google AI Studio. Configure `GEMINI_API_KEY` or a `google` provider key mapping for the direct route. AI Studio applies its own quota and billing tier. Older Gemma 2 27B and Gemma 3 4B, 12B, and 27B also use OpenRouter. Explicit NVIDIA aliases use NVIDIA and depend on model availability there.
 
 #### Select a Vertex route
 

@@ -23,6 +23,7 @@ from ai_proxy.services.model_catalog import get_proxy_model_catalog
 ALIAS = "google/gemini-3.5-flash-lite+vertex"
 UPSTREAM_MODEL = "google/gemini-3.5-flash-lite"
 CARBON_MODEL = "google/gemini-4-carbon"
+GEMMA_31B = "google/gemma-4-31b-it"
 PROJECT_ENDPOINT = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi"
 
 
@@ -58,7 +59,7 @@ async def test_config_uses_vertex_even_if_openrouter_lists_a_google_model(monkey
         "list_models",
         AsyncMock(return_value=[{"id": "google/gemini-unmapped"}, {"id": "other/example"}]),
     )
-    for name in ("fireworks", "nvidia", "kilocode"):
+    for name in ("fireworks", "nvidia", "kilocode", "google"):
         monkeypatch.setattr(registry[name], "list_models", AsyncMock(return_value=[]))
 
     catalog = await get_proxy_model_catalog(config=config, registry=registry)
@@ -70,11 +71,57 @@ async def test_config_uses_vertex_even_if_openrouter_lists_a_google_model(monkey
         ("google/gemini-2.5-flash-lite+google-direct", UPSTREAM_MODEL),
         ("kilocode/google/gemini-2.5-flash-lite", UPSTREAM_MODEL),
         ("google/gemma-4-26b-a4b-it:free+ai-studio", "google/gemma-4-26b-a4b-it-maas"),
-        ("nvidia/google/gemma-4-31b-it", "google/gemma-4-31b-it"),
     ):
         route = await resolve_model(requested, {"provider": {"order": ["openrouter"]}})
         assert route.provider_name == "vertex"
         assert route.mapped_model == upstream
+
+
+@pytest.mark.usefixtures("vertex")
+@pytest.mark.parametrize(
+    ("requested_model", "provider", "provider_name", "upstream_model"),
+    [
+        (GEMMA_31B, {"only": ["Crusoe"], "allow_fallbacks": False}, "openrouter", GEMMA_31B),
+        (GEMMA_31B, {"order": ["parasail"], "allow_fallbacks": False}, "openrouter", GEMMA_31B),
+        (f"{GEMMA_31B}:free", {}, "openrouter", f"{GEMMA_31B}:free"),
+        (f"{GEMMA_31B}:free", {"order": ["ai-studio"]}, "google", "gemma-4-31b-it"),
+        (f"{GEMMA_31B}:free+ai-studio", {}, "google", "gemma-4-31b-it"),
+        (f"{GEMMA_31B}+nim", {}, "nvidia", GEMMA_31B),
+        (f"nvidia/{GEMMA_31B}", {}, "nvidia", GEMMA_31B),
+    ],
+)
+async def test_gemma_31b_routes_keep_provider_selection(
+    client, monkeypatch, requested_model, provider, provider_name, upstream_model
+):
+    monkeypatch.setattr(proxy_router, "enqueue_log", AsyncMock())
+    hosts = {
+        "openrouter": "openrouter.ai",
+        "google": "generativelanguage.googleapis.com",
+        "nvidia": "integrate.api.nvidia.com",
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == hosts[provider_name]
+        body = json.loads(request.content)
+        assert body["model"] == upstream_model
+        if provider_name == "google":
+            assert "provider" not in body
+            assert body["extra_body"]["google"]["thinking_config"]["thinking_level"] == "high"
+        else:
+            assert body["provider"] == provider
+            assert body["reasoning"] == {"effort": "low"}
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: AsyncClient(transport=transport, **kwargs))
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer demo"},
+        json={"model": requested_model, "provider": provider, "reasoning": {"effort": "low"}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ai_proxy_route"] == f"{provider_name}:{upstream_model}"
 
 
 @pytest.mark.usefixtures("vertex")
