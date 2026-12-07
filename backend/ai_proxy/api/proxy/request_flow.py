@@ -7,6 +7,7 @@ from typing import TypeVar, cast
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
+from ai_proxy.adapters.registry import provider_accepts_key
 from ai_proxy.adapters.vertex import VertexAdapter
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.access import check_model_access
@@ -87,13 +88,9 @@ def _vertex_route_matches_provider_only(body: JsonObject, route: RouteResult) ->
 def resolve_request_provider_key(
     route: RouteResult, client_key: str, *, is_known_key: bool
 ) -> str | JSONResponse | None:
-    if isinstance(route.adapter, VertexAdapter):
-        if not is_known_key:
-            return JSONResponse(
-                {"error": {"message": "Vertex AI requires a configured proxy API key"}}, status_code=403
-            )
-        return None
-    if not client_key:
+    if not provider_accepts_key(route.adapter, is_known_key=is_known_key):
+        return JSONResponse({"error": {"message": "Vertex AI requires a configured proxy API key"}}, status_code=403)
+    if isinstance(route.adapter, VertexAdapter) or not client_key:
         return None
     lookup = _router_override("resolve_provider_key", resolve_provider_key)
     return lookup(client_key, route.provider_name, is_known_key=is_known_key)

@@ -232,7 +232,7 @@ async def test_list_models_route(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: SimpleNamespace(bypass=SimpleNamespace(enabled=False)),
     )
 
-    async def fake_catalog(*, config=None):
+    async def fake_catalog(*, config=None, bypass_only=False):
         return {
             "gpt-4o-mini": CatalogModel(
                 client_model="gpt-4o-mini",

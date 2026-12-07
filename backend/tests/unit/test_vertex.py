@@ -10,7 +10,7 @@ from google.auth.credentials import TokenState
 from google.auth.exceptions import DefaultCredentialsError
 from httpx import AsyncClient
 
-from ai_proxy.adapters.registry import build_registry
+from ai_proxy.adapters.registry import build_registry, get_adapter_registry
 from ai_proxy.adapters.vertex import VertexAdapter
 from ai_proxy.api.proxy import router as proxy_router
 from ai_proxy.api.proxy import streaming as proxy_streaming
@@ -129,7 +129,7 @@ async def test_gemma_31b_routes_keep_provider_selection(
 async def test_legacy_google_direct_preserves_the_request_thinking_settings(use_native_thinking):
     route = await resolve_model("google/gemini-2.5-flash-lite+google-direct")
     assert isinstance(route.adapter, VertexAdapter)
-    payload = {"model": route.mapped_model, "reasoning": {"effort": "low"}}
+    payload = {"model": route.mapped_model, "reasoning": {"effort": "none" if use_native_thinking else "low"}}
     if use_native_thinking:
         payload["extra_body"] = {"google": {"thinking_config": {"thinking_level": "high"}}}
         payload["reasoning_effort"] = "medium"
@@ -141,6 +141,71 @@ async def test_legacy_google_direct_preserves_the_request_thinking_settings(use_
         assert prepared["extra_body"] == payload["extra_body"]
     else:
         assert prepared["reasoning_effort"] == "low"
+
+
+@pytest.mark.usefixtures("vertex")
+@pytest.mark.parametrize(
+    ("settings", "thinking_options"),
+    [
+        ({"reasoning": {"effort": "none"}}, {}),
+        ({"reasoning_effort": "none"}, {}),
+        ({"reasoning_effort": "minimal", "include": ["reasoning.encrypted_content"]}, {"include_thoughts": True}),
+    ],
+)
+@pytest.mark.parametrize(
+    ("model", "mapped_model", "level"),
+    [
+        ("google/gemini-2.5-flash+google-direct", "google/gemini-3.5-flash", "MINIMAL"),
+        ("google/gemini-3.7-flash", "google/gemini-3.7-flash", "LOW"),
+        ("google/gemini-3.8-flash", "google/gemini-3.8-flash", "LOW"),
+    ],
+)
+async def test_gemini_uses_supported_minimum_thinking(settings, thinking_options, model, mapped_model, level):
+    route = await resolve_model(model)
+    prepared = route.adapter._prepare_request_body({"model": route.mapped_model, **settings})
+
+    assert prepared == {
+        "model": mapped_model,
+        "extra_body": {"google": {"thinking_config": {**thinking_options, "thinking_level": level}}},
+    }
+
+
+def test_vertex_forwards_none_for_unlisted_gemini_model(vertex):
+    model = "google/gemini-example"
+    prepared = vertex._prepare_request_body({"model": model, "reasoning": {"effort": "none"}})
+    assert prepared == {"model": model, "reasoning_effort": "none"}
+
+
+@pytest.mark.usefixtures("vertex")
+@pytest.mark.parametrize(
+    ("settings", "native", "expected"),
+    [
+        ({"reasoning": {"effort": "high"}}, None, True),
+        ({"reasoning": {"effort": "none"}}, None, False),
+        ({"reasoning": {"effort": "high"}}, False, False),
+        ({"reasoning_effort": "high"}, None, True),
+    ],
+)
+async def test_managed_gemma_uses_native_thinking_toggle(settings, native, expected):
+    route = await resolve_model("google/gemma-4-26b-a4b-it")
+    assert route.mapped_model == "google/gemma-4-26b-a4b-it-maas"
+    template_options = {"custom_option": "retained"}
+    if native is not None:
+        template_options["enable_thinking"] = native
+    original_options = dict(template_options)
+    payload = {
+        "model": route.mapped_model,
+        **settings,
+        "chat_template_kwargs": template_options,
+    }
+
+    prepared = route.adapter._prepare_request_body(payload)
+
+    assert prepared == {
+        "model": route.mapped_model,
+        "chat_template_kwargs": {"custom_option": "retained", "enable_thinking": expected},
+    }
+    assert template_options == original_options
 
 
 @pytest.mark.usefixtures("vertex")
@@ -337,12 +402,26 @@ async def test_vertex_routes_and_retries_with_its_own_token(client, vertex, monk
         assert response.json()["ai_proxy_route"] == f"vertex:{UPSTREAM_MODEL}"
 
 
-async def test_vertex_rejects_bypass_key(client, vertex, monkeypatch):
+async def test_vertex_catalog_and_completion_require_configured_key(client, vertex, monkeypatch):
     acquire = AsyncMock()
     monkeypatch.setattr(vertex, "_access_token", acquire)
+    for adapter in get_adapter_registry().values():
+        monkeypatch.setattr(adapter, "list_models", AsyncMock(return_value=[]))
+
+    bypass_headers = {"Authorization": "Bearer unregistered-key"}
+    bypass_catalog = await client.get("/v1/models", headers=bypass_headers)
+    known_catalog = await client.get("/v1/models", headers={"Authorization": "Bearer demo"})
+    assert bypass_catalog.status_code == known_catalog.status_code == 200
+    bypass_models = {model["id"] for model in bypass_catalog.json()["data"]}
+    known_models = {model["id"] for model in known_catalog.json()["data"]}
+    vertex_models = {ALIAS, CARBON_MODEL, f"{CARBON_MODEL}+vertex-us"}
+    assert vertex_models.isdisjoint(bypass_models)
+    assert vertex_models <= known_models
+    assert GEMMA_31B in bypass_models
+
     response = await client.post(
         "/v1/chat/completions",
-        headers={"Authorization": "Bearer unregistered-key"},
+        headers=bypass_headers,
         json={"model": ALIAS},
     )
     assert response.status_code == 403

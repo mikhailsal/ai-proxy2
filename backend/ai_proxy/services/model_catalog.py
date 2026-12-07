@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import structlog
 
-from ai_proxy.adapters.registry import get_adapter_registry
+from ai_proxy.adapters.registry import get_adapter_registry, provider_accepts_key
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.model_mappings import has_glob, parse_mapping
 
@@ -77,6 +77,8 @@ def _normalize_provider_model(provider_name: str, model_payload: JsonObject) -> 
 async def get_proxy_model_catalog(
     config: AppConfig | None = None,
     registry: dict[str, BaseAdapter] | None = None,
+    *,
+    bypass_only: bool = False,
 ) -> dict[str, CatalogModel]:
     config = config or get_app_config()
     registry = registry or get_adapter_registry()
@@ -105,6 +107,12 @@ async def get_proxy_model_catalog(
             metadata=metadata,
         )
 
+    if bypass_only:
+        return {
+            name: entry
+            for name, entry in catalog.items()
+            if provider_accepts_key(registry.get(entry.provider_name), is_known_key=False)
+        }
     return catalog
 
 

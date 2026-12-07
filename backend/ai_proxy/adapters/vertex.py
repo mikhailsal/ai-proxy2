@@ -35,6 +35,17 @@ if TYPE_CHECKING:
 
 _CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _GEMINI_REASONING_EFFORTS = {"minimal", "low", "medium", "high"}
+_GEMINI_MINIMUM_THINKING_LEVELS = {
+    "google/gemini-3-flash-preview": "minimal",
+    "google/gemini-3.1-flash-lite": "minimal",
+    "google/gemini-3.1-pro-preview": "low",
+    "google/gemini-3.5-flash": "minimal",
+    "google/gemini-3.5-flash-lite": "minimal",
+    "google/gemini-3.6-flash": "minimal",
+    "google/gemini-3.7-flash": "low",
+    "google/gemini-3.8-flash": "low",
+    "google/gemini-4-carbon": "low",
+}
 _ENDPOINT = re.compile(
     r"https://(?:(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com"
     r"|aiplatform\.(?P<multi_region>eu|us)\.rep\.googleapis\.com)/v1/"
@@ -108,20 +119,30 @@ class VertexAdapter(OpenAICompatAdapter):
         reasoning = prepared.pop("reasoning", None)
         model = prepared.get("model")
         thinking = get_google_thinking_config(prepared)
-        if isinstance(model, str) and model.startswith("google/gemini-"):
+        if model == "google/gemma-4-26b-a4b-it-maas":
+            effort = extract_google_reasoning_effort(reasoning, prepared.pop("reasoning_effort", None))
+            if effort == "none" or effort in _GEMINI_REASONING_EFFORTS:
+                options = prepared.get("chat_template_kwargs")
+                options = dict(options) if isinstance(options, dict) else {}
+                options.setdefault("enable_thinking", effort != "none")
+                prepared["chat_template_kwargs"] = options
+        elif isinstance(model, str) and model.startswith("google/gemini-"):
             effort = extract_google_reasoning_effort(reasoning, prepared.get("reasoning_effort"))
+            minimum_effort = _GEMINI_MINIMUM_THINKING_LEVELS.get(model) if effort in {"none", "minimal"} else None
+            if minimum_effort is not None:
+                effort = minimum_effort
             include_thoughts = google_include_requests_thoughts(prepared.pop("include", None))
             use_effort = effort in _GEMINI_REASONING_EFFORTS and (
                 thinking is None or not {"thinking_level", "thinking_budget"}.intersection(thinking)
             )
-            if include_thoughts or (thinking is not None and use_effort):
+            if include_thoughts or (use_effort and (thinking is not None or minimum_effort is not None)):
                 prepared = deepcopy(prepared)
                 thinking = ensure_google_thinking_config(prepared)
                 if include_thoughts:
                     thinking.setdefault("include_thoughts", True)
                 if use_effort and effort is not None:
                     thinking["thinking_level"] = effort.upper()
-            elif use_effort:
+            elif use_effort or effort == "none":
                 prepared["reasoning_effort"] = effort
         if thinking is not None:
             prepared.pop("reasoning_effort", None)

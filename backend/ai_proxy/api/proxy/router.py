@@ -386,12 +386,12 @@ async def _finalize_stream(
 async def list_models(request: Request) -> JSONResponse:
     api_key = extract_api_key(request)
     config = get_app_config()
-    is_valid, key_hash, _is_known = validate_proxy_api_key(api_key, bypass_enabled=config.bypass.enabled)
+    is_valid, key_hash, is_known_key = validate_proxy_api_key(api_key, bypass_enabled=config.bypass.enabled)
     if not is_valid:
         return JSONResponse({"error": {"message": "Invalid API key"}}, status_code=401)
 
     models: list[JsonObject] = []
-    catalog = await get_proxy_model_catalog(config=config)
+    catalog = await get_proxy_model_catalog(config=config, bypass_only=not is_known_key)
     for model_name, entry in catalog.items():
         allowed, _ = check_model_access(key_hash, model_name)
         if not allowed:

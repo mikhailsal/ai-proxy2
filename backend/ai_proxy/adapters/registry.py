@@ -49,3 +49,7 @@ def build_registry(config: AppConfig) -> dict[str, BaseAdapter]:
 
 def get_adapter_registry() -> dict[str, BaseAdapter]:
     return _registry
+
+
+def provider_accepts_key(adapter: BaseAdapter | None, *, is_known_key: bool) -> bool:
+    return is_known_key or not isinstance(adapter, VertexAdapter)
