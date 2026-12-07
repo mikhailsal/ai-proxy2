@@ -110,18 +110,18 @@ class VertexAdapter(OpenAICompatAdapter):
         thinking = get_google_thinking_config(prepared)
         if isinstance(model, str) and model.startswith("google/gemini-"):
             effort = extract_google_reasoning_effort(reasoning, prepared.get("reasoning_effort"))
-            include = prepared.pop("include", None)
-            if google_include_requests_thoughts(include):
+            include_thoughts = google_include_requests_thoughts(prepared.pop("include", None))
+            use_effort = effort in _GEMINI_REASONING_EFFORTS and (
+                thinking is None or not {"thinking_level", "thinking_budget"}.intersection(thinking)
+            )
+            if include_thoughts or (thinking is not None and use_effort):
                 prepared = deepcopy(prepared)
                 thinking = ensure_google_thinking_config(prepared)
-                thinking.setdefault("include_thoughts", True)
-                if (
-                    effort is not None
-                    and effort in _GEMINI_REASONING_EFFORTS
-                    and not {"thinking_level", "thinking_budget"}.intersection(thinking)
-                ):
+                if include_thoughts:
+                    thinking.setdefault("include_thoughts", True)
+                if use_effort and effort is not None:
                     thinking["thinking_level"] = effort.upper()
-            elif thinking is None and effort in _GEMINI_REASONING_EFFORTS:
+            elif use_effort:
                 prepared["reasoning_effort"] = effort
         if thinking is not None:
             prepared.pop("reasoning_effort", None)

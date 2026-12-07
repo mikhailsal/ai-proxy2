@@ -63,8 +63,25 @@ async def validate_and_route_request(body: JsonObject, key_hash: str) -> tuple[s
         allowed, reason = check_access(key_hash, access_name)
         if not allowed:
             return JSONResponse({"error": {"message": reason}}, status_code=403)
+    if isinstance(route.adapter, VertexAdapter) and not _vertex_route_matches_provider_only(body, route):
+        message = "No Vertex route for this model matches provider.only"
+        return JSONResponse({"error": {"message": message}}, status_code=404)
 
     return model_requested, route
+
+
+def _vertex_route_matches_provider_only(body: JsonObject, route: RouteResult) -> bool:
+    provider = body.get("provider")
+    only = provider.get("only") if isinstance(provider, dict) else None
+    if not isinstance(only, list):
+        return True
+
+    allowed = {slug.lower() for slug in only if isinstance(slug, str) and slug}
+    if not allowed or route.provider_name.lower() in allowed:
+        return True
+
+    alias = route.model_access_name
+    return bool(route.provider_aware_match and alias and alias.rpartition("+")[2].lower() in allowed)
 
 
 def resolve_request_provider_key(

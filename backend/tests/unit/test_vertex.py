@@ -1,5 +1,6 @@
 import asyncio
 import json
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -96,15 +97,21 @@ async def test_legacy_google_direct_preserves_the_request_thinking_settings(use_
 
 
 @pytest.mark.usefixtures("vertex")
-async def test_legacy_google_direct_include_uses_native_thinking_settings():
+@pytest.mark.parametrize("native_include", [False, True])
+async def test_legacy_google_direct_include_uses_native_thinking_settings(native_include):
     route = await resolve_model("google/gemini-3.1-flash-lite+google-direct")
     assert isinstance(route.adapter, VertexAdapter)
+    google_options = {"other_option": "retained"}
     payload = {
         "model": route.mapped_model,
         "reasoning": {"effort": "low"},
-        "include": ["reasoning.encrypted_content"],
-        "extra_body": {"google": {"other_option": "retained"}},
+        "extra_body": {"google": google_options},
     }
+    if native_include:
+        google_options["thinking_config"] = {"include_thoughts": True}
+    else:
+        payload["include"] = ["reasoning.encrypted_content"]
+    original_options = deepcopy(google_options)
 
     prepared = route.adapter._prepare_request_body(payload)
 
@@ -113,21 +120,23 @@ async def test_legacy_google_direct_include_uses_native_thinking_settings():
     assert prepared["extra_body"] == {
         "google": {"other_option": "retained", "thinking_config": {"include_thoughts": True, "thinking_level": "LOW"}},
     }
-    assert payload["extra_body"] == {"google": {"other_option": "retained"}}
+    assert payload["extra_body"] == {"google": original_options}
 
 
 @pytest.mark.usefixtures("vertex")
 @pytest.mark.parametrize(
-    ("suffix", "order", "provider_name", "location", "hostname"),
+    ("suffix", "provider", "provider_name", "location", "hostname"),
     [
-        ("", [], "vertex-eu", "eu", "aiplatform.eu.rep.googleapis.com"),
-        ("+vertex-eu", ["vertex-us"], "vertex-eu", "eu", "aiplatform.eu.rep.googleapis.com"),
-        ("+vertex-us", [], "vertex-us", "us", "aiplatform.us.rep.googleapis.com"),
-        ("+vertex-global", [], "vertex", "global", "aiplatform.googleapis.com"),
-        ("", ["vertex-global"], "vertex", "global", "aiplatform.googleapis.com"),
+        ("", {}, "vertex-eu", "eu", "aiplatform.eu.rep.googleapis.com"),
+        ("+vertex-eu", {"order": ["vertex-us"]}, "vertex-eu", "eu", "aiplatform.eu.rep.googleapis.com"),
+        ("+vertex-us", {}, "vertex-us", "us", "aiplatform.us.rep.googleapis.com"),
+        ("+vertex-global", {}, "vertex", "global", "aiplatform.googleapis.com"),
+        ("", {"order": ["vertex-global"]}, "vertex", "global", "aiplatform.googleapis.com"),
+        ("", {"only": ["vertex-global"]}, "vertex", "global", "aiplatform.googleapis.com"),
+        ("", {"only": ["vertex-eu"]}, "vertex-eu", "eu", "aiplatform.eu.rep.googleapis.com"),
     ],
 )
-async def test_carbon_vertex_endpoint(client, monkeypatch, suffix, order, provider_name, location, hostname):
+async def test_carbon_vertex_endpoint(client, monkeypatch, suffix, provider, provider_name, location, hostname):
     credentials = FakeCredentials()
     monkeypatch.setattr("ai_proxy.adapters.vertex.google.auth.default", lambda **_: (credentials, None))
     monkeypatch.setattr(proxy_router, "enqueue_log", AsyncMock())
@@ -147,11 +156,34 @@ async def test_carbon_vertex_endpoint(client, monkeypatch, suffix, order, provid
     response = await client.post(
         "/v1/chat/completions",
         headers={"Authorization": "Bearer demo"},
-        json={"model": CARBON_MODEL + suffix, "provider": {"order": order}},
+        json={"model": CARBON_MODEL + suffix, "provider": provider},
     )
 
     assert response.status_code == 200
     assert response.json()["ai_proxy_route"] == f"{provider_name}:{CARBON_MODEL}"
+
+
+@pytest.mark.usefixtures("vertex")
+@pytest.mark.parametrize(
+    ("model", "only"),
+    [
+        ("google/gemini-3.5-flash", ["vertex-eu"]),
+        (f"{CARBON_MODEL}+vertex-global", ["vertex-eu"]),
+    ],
+)
+async def test_vertex_rejects_a_route_outside_provider_only(client, monkeypatch, model, only):
+    acquire = AsyncMock(side_effect=AssertionError("Resolved Vertex route must be rejected before ADC"))
+    monkeypatch.setattr(VertexAdapter, "_access_token", acquire)
+
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer demo"},
+        json={"model": model, "provider": {"only": only}},
+    )
+
+    assert response.status_code == 404
+    assert "provider.only" in response.json()["error"]["message"]
+    acquire.assert_not_called()
 
 
 @pytest.mark.parametrize(("region", "location"), [("eu", "us"), ("us", "global"), ("ca", "ca")])
