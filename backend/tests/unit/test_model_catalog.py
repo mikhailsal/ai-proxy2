@@ -110,6 +110,29 @@ async def test_proxy_model_catalog_expands_matching_client_and_upstream_wildcard
 
 
 @pytest.mark.asyncio
+async def test_listed_model_can_use_fallback_when_specific_provider_omits_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    invalidate_model_catalog()
+    config = AppConfig(
+        providers={
+            "limited": ProviderConfig(endpoint="https://limited.example"),
+            "fallback": ProviderConfig(endpoint="https://fallback.example"),
+        },
+        model_mappings={"vendor/*": "limited:vendor/*", "*": "fallback:*"},
+    )
+    registry = {
+        "limited": CountingAdapter([{"id": "vendor/available"}]),
+        "fallback": CountingAdapter([{"id": "vendor/fallback-only"}]),
+    }
+    monkeypatch.setattr("ai_proxy.core.routing.get_app_config", lambda: config)
+    monkeypatch.setattr("ai_proxy.core.routing.get_adapter_registry", lambda: registry)
+
+    catalog = await get_proxy_model_catalog(config=config, registry=registry)
+    assert catalog["vendor/fallback-only"].provider_name == "fallback"
+    route = await resolve_model("vendor/fallback-only")
+    assert route.provider_name == "fallback"
+
+
+@pytest.mark.asyncio
 async def test_provider_model_catalog_is_cached_until_invalidated() -> None:
     invalidate_model_catalog()
     config = AppConfig(

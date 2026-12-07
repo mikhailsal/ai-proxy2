@@ -37,7 +37,7 @@ Resolves an incoming model name to an upstream provider through a **four-stage p
 
 | Priority | Mechanism | Example |
 |---|---|---|
-| **1** | Model name suffix (`+provider`) | `gemini-2.5-flash+google-direct` |
+| **1** | Model name suffix (`+provider`) | `google/gemini-3.5-flash-lite+vertex` |
 | **2** | Body parameters (`provider.order` / `provider.only`) | OpenRouter-style client hints |
 | **3** | Exact model mapping in `config.yml` | `"gpt-4o" → openrouter:openai/gpt-4o` |
 | **4** | Wildcard / glob fallback | `"claude-*"`, `"*"` catch-all |
@@ -174,7 +174,7 @@ cp .env.example .env
 ```env
 POSTGRES_PASSWORD=your-secure-password
 OPENROUTER_API_KEY=sk-or-v1-...
-GEMINI_API_KEY=your-gemini-api-key
+GOOGLE_CLOUD_PROJECT=your-google-cloud-project
 ```
 
 ### 2. Configure secrets
@@ -201,16 +201,15 @@ providers:
   openrouter:
     type: openai_compatible
     endpoint: https://openrouter.ai/api/v1
-  google:
-    type: openai_compatible
-    endpoint: https://generativelanguage.googleapis.com/v1beta/openai
-    api_key_env: GEMINI_API_KEY
+  vertex:
+    type: vertex_ai
+    endpoint: "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi"
 
 model_mappings:
-  "gpt-4o":                           "openrouter:openai/gpt-4o"
-  "claude-*":                         "openrouter:anthropic/claude-3.5-sonnet"
-  "gemini-2.5-flash+google-direct":   "google:gemini-2.5-flash"
-  "*":                                "openrouter:*"
+  "gpt-4o": "openrouter:openai/gpt-4o"
+  "claude-*": "openrouter:anthropic/claude-3.5-sonnet"
+  "google/*": "vertex:google/*"
+  "*": "openrouter:*"
 ```
 
 ### Run Gemini on Vertex AI
@@ -228,7 +227,22 @@ services:
       - /absolute/path/to/google-adc.json:/run/google/adc.json:ro
 ```
 
-Recreate the backend with the Compose override to load the mount and environment. Send `google/gemini-3.5-flash-lite+vertex` to `/v1/chat/completions` with a key registered in `api_keys`. The route uses the proxy's Google identity and refreshes its access token automatically. In the request inspector, look for provider `vertex` and model `google/gemini-3.5-flash-lite`. Use Cloud Billing to confirm how credits apply to the request.
+Recreate the backend with the Compose override to load the mount and environment. Send `google/gemini-3.5-flash-lite` to `/v1/chat/completions` with a key registered in `api_keys`. In the request inspector, look for provider `vertex` and model `google/gemini-3.5-flash-lite`.
+
+The default configuration sends `google/*` and existing Google aliases to Vertex. Older Gemini names map to supported successors in `config.yml`, including requests with legacy `+google-direct` or `+ai-studio` suffixes. `/v1/models` lists the explicit Vertex mappings. Other Google names can be requested directly through `google/*`, subject to availability in the project and location. The managed Gemma route uses `google/gemma-4-26b-a4b-it-maas`. Other Gemma variants may need a dedicated Vertex deployment. Google aliases with a `:free` suffix use the project's Vertex billing when a request succeeds.
+
+#### Select a Vertex route
+
+Carbon uses the EU endpoint by default. To select a route explicitly, use one of these model names or send `google/gemini-4-carbon` with `vertex-eu`, `vertex-global`, or `vertex-us` in `provider.order`.
+
+| Model name | Vertex location | Provider in the inspector |
+|---|---|---|
+| `google/gemini-4-carbon` | `eu` | `vertex-eu` |
+| `google/gemini-4-carbon+vertex-eu` | `eu` | `vertex-eu` |
+| `google/gemini-4-carbon+vertex-global` | `global` | `vertex` |
+| `google/gemini-4-carbon+vertex-us` | `us` | `vertex-us` |
+
+The routes target the same Google Cloud project and authenticate with the proxy's ADC. The proxy checks access to the submitted model name and the resolved routing name when they differ. The latter is the configured route alias or the model name without an unconfigured suffix. Configure route aliases for other models in `model_mappings`. For example, `"google/gemini-3.5-flash+vertex-eu": "vertex-eu:google/gemini-3.5-flash"` adds a selectable EU route. [Vertex endpoints](https://docs.cloud.google.com/gemini-enterprise-agent-platform/resources/locations#multi-region_endpoints)
 
 ---
 

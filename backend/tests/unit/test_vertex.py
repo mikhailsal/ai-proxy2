@@ -13,10 +13,15 @@ from ai_proxy.adapters.registry import build_registry
 from ai_proxy.adapters.vertex import VertexAdapter
 from ai_proxy.api.proxy import router as proxy_router
 from ai_proxy.api.proxy import streaming as proxy_streaming
-from ai_proxy.config.loader import load_config
+from ai_proxy.config.loader import get_app_config, load_config
+from ai_proxy.config.settings import AccessRule
+from ai_proxy.core.routing import resolve_model
+from ai_proxy.security.auth import hash_api_key
+from ai_proxy.services.model_catalog import get_proxy_model_catalog
 
 ALIAS = "google/gemini-3.5-flash-lite+vertex"
 UPSTREAM_MODEL = "google/gemini-3.5-flash-lite"
+CARBON_MODEL = "google/gemini-4-carbon"
 PROJECT_ENDPOINT = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/endpoints/openapi"
 
 
@@ -43,11 +48,159 @@ def vertex(monkeypatch: pytest.MonkeyPatch) -> VertexAdapter:
     return adapter
 
 
+async def test_config_uses_vertex_even_if_openrouter_lists_a_google_model(monkeypatch):
+    config = load_config(str(Path(__file__).resolve().parents[3] / "config.yml"))
+    registry = build_registry(config)
+    monkeypatch.setattr("ai_proxy.core.routing.get_app_config", lambda: config)
+    monkeypatch.setattr(
+        registry["openrouter"],
+        "list_models",
+        AsyncMock(return_value=[{"id": "google/gemini-unmapped"}, {"id": "other/example"}]),
+    )
+    for name in ("fireworks", "nvidia", "kilocode"):
+        monkeypatch.setattr(registry[name], "list_models", AsyncMock(return_value=[]))
+
+    catalog = await get_proxy_model_catalog(config=config, registry=registry)
+    assert "google/gemini-unmapped" not in catalog
+    assert catalog["other/example"].provider_name == "openrouter"
+
+    for requested, upstream in (
+        ("google/gemini-unmapped", "google/gemini-unmapped"),
+        ("google/gemini-2.5-flash-lite+google-direct", UPSTREAM_MODEL),
+        ("kilocode/google/gemini-2.5-flash-lite", UPSTREAM_MODEL),
+        ("google/gemma-4-26b-a4b-it:free+ai-studio", "google/gemma-4-26b-a4b-it-maas"),
+        ("nvidia/google/gemma-4-31b-it", "google/gemma-4-31b-it"),
+    ):
+        route = await resolve_model(requested, {"provider": {"order": ["openrouter"]}})
+        assert route.provider_name == "vertex"
+        assert route.mapped_model == upstream
+
+
+@pytest.mark.usefixtures("vertex")
+@pytest.mark.parametrize("use_native_thinking", [False, True])
+async def test_legacy_google_direct_preserves_the_request_thinking_settings(use_native_thinking):
+    route = await resolve_model("google/gemini-2.5-flash-lite+google-direct")
+    assert isinstance(route.adapter, VertexAdapter)
+    payload = {"model": route.mapped_model, "reasoning": {"effort": "low"}}
+    if use_native_thinking:
+        payload["extra_body"] = {"google": {"thinking_config": {"thinking_level": "high"}}}
+        payload["reasoning_effort"] = "medium"
+
+    prepared = route.adapter._prepare_request_body(payload)
+    assert "reasoning" not in prepared
+    if use_native_thinking:
+        assert "reasoning_effort" not in prepared
+        assert prepared["extra_body"] == payload["extra_body"]
+    else:
+        assert prepared["reasoning_effort"] == "low"
+
+
+@pytest.mark.usefixtures("vertex")
+async def test_legacy_google_direct_include_uses_native_thinking_settings():
+    route = await resolve_model("google/gemini-3.1-flash-lite+google-direct")
+    assert isinstance(route.adapter, VertexAdapter)
+    payload = {
+        "model": route.mapped_model,
+        "reasoning": {"effort": "low"},
+        "include": ["reasoning.encrypted_content"],
+        "extra_body": {"google": {"other_option": "retained"}},
+    }
+
+    prepared = route.adapter._prepare_request_body(payload)
+
+    assert "include" not in prepared
+    assert "reasoning_effort" not in prepared
+    assert prepared["extra_body"] == {
+        "google": {"other_option": "retained", "thinking_config": {"include_thoughts": True, "thinking_level": "LOW"}},
+    }
+    assert payload["extra_body"] == {"google": {"other_option": "retained"}}
+
+
+@pytest.mark.usefixtures("vertex")
+@pytest.mark.parametrize(
+    ("suffix", "order", "provider_name", "location", "hostname"),
+    [
+        ("", [], "vertex-eu", "eu", "aiplatform.eu.rep.googleapis.com"),
+        ("+vertex-eu", ["vertex-us"], "vertex-eu", "eu", "aiplatform.eu.rep.googleapis.com"),
+        ("+vertex-us", [], "vertex-us", "us", "aiplatform.us.rep.googleapis.com"),
+        ("+vertex-global", [], "vertex", "global", "aiplatform.googleapis.com"),
+        ("", ["vertex-global"], "vertex", "global", "aiplatform.googleapis.com"),
+    ],
+)
+async def test_carbon_vertex_endpoint(client, monkeypatch, suffix, order, provider_name, location, hostname):
+    credentials = FakeCredentials()
+    monkeypatch.setattr("ai_proxy.adapters.vertex.google.auth.default", lambda **_: (credentials, None))
+    monkeypatch.setattr(proxy_router, "enqueue_log", AsyncMock())
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == hostname
+        expected_path = f"/v1/projects/sample-project/locations/{location}/endpoints/openapi/chat/completions"
+        assert request.url.path == expected_path
+        assert request.headers["authorization"] == "Bearer test-google-token-1"
+        body = json.loads(request.content)
+        assert body["model"] == CARBON_MODEL
+        assert "provider" not in body
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: AsyncClient(transport=transport, **kwargs))
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer demo"},
+        json={"model": CARBON_MODEL + suffix, "provider": {"order": order}},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ai_proxy_route"] == f"{provider_name}:{CARBON_MODEL}"
+
+
+@pytest.mark.parametrize(("region", "location"), [("eu", "us"), ("us", "global"), ("ca", "ca")])
+async def test_vertex_rejects_invalid_multiregion_before_discovering_adc(monkeypatch, region, location):
+    discover = AsyncMock()
+    monkeypatch.setattr("ai_proxy.adapters.vertex.google.auth.default", discover)
+    endpoint = f"https://aiplatform.{region}.rep.googleapis.com/v1/projects/sample-project/locations/{location}/endpoints/openapi"
+    adapter = VertexAdapter("vertex", endpoint)
+
+    with pytest.raises(httpx.RequestError, match="Invalid Vertex AI endpoint"):
+        await adapter.chat_completions({"model": CARBON_MODEL}, {})
+
+    discover.assert_not_called()
+
+
+@pytest.mark.usefixtures("vertex")
+@pytest.mark.parametrize(
+    ("model", "provider", "blocked_model"),
+    [
+        (CARBON_MODEL, {"order": ["vertex-us"]}, f"{CARBON_MODEL}+vertex-us"),
+        (CARBON_MODEL, {"only": ["vertex-us"]}, f"{CARBON_MODEL}+vertex-us"),
+        ("google/gemini-2.5-flash-lite+google-direct", {}, "google/gemini-2.5-flash-lite"),
+        ("google/gemini-unmapped+google-direct", {}, "google/gemini-unmapped"),
+    ],
+)
+async def test_vertex_routed_model_respects_model_access(client, monkeypatch, model, provider, blocked_model):
+    get_app_config().access_rules = {hash_api_key("demo"): AccessRule(block=[blocked_model])}
+    monkeypatch.setattr("ai_proxy.core.routing.get_proxy_model_catalog", AsyncMock(return_value={}))
+    discover = AsyncMock()
+    monkeypatch.setattr("ai_proxy.adapters.vertex.google.auth.default", discover)
+
+    response = await client.post(
+        "/v1/chat/completions",
+        headers={"Authorization": "Bearer demo"},
+        json={"model": model, "provider": provider},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"]["message"] == f"Model {blocked_model} is blocked for this API key"
+    discover.assert_not_called()
+
+
 # Value: protects=Vertex surfaces a second 401 after one refresh;
 # fails_when=Vertex retries again or hides the second 401;
 # why_new=existing cases returned 200 after refresh; seam=none;
 # no_claim=real Google token acceptance (mocked upstream and ADC)
-@pytest.mark.parametrize(("stream", "terminal_unauthorized"), [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize(
+    ("stream", "terminal_unauthorized"), [(False, False), (False, True), (True, False), (True, True)]
+)
 async def test_vertex_routes_and_retries_with_its_own_token(client, vertex, monkeypatch, stream, terminal_unauthorized):
     credentials = FakeCredentials()
     monkeypatch.setattr("ai_proxy.adapters.vertex.google.auth.default", lambda **_: (credentials, None))
@@ -158,6 +311,13 @@ async def test_vertex_auth_failure_has_no_google_credential_details(client, vert
     assert response.status_code == 502
     assert "Check the proxy's Google ADC configuration" in response.text
     assert "private ADC path" not in enqueue_log.call_args.args[0].error_message
+
+
+async def test_vertex_empty_adc_token_fails_authentication(vertex, monkeypatch):
+    monkeypatch.setattr(vertex, "_refresh_token", lambda: "")
+
+    with pytest.raises(httpx.RequestError, match="authentication failed"):
+        await vertex._access_token()
 
 
 async def test_vertex_without_project_fails_before_adc_discovery(monkeypatch):

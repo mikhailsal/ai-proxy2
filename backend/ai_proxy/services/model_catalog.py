@@ -113,17 +113,16 @@ def _expand_wildcard_catalog_entries(
     provider_models: dict[str, _ProviderModelsCacheEntry],
 ) -> dict[str, CatalogModel]:
     catalog: dict[str, CatalogModel] = {}
+    vertex_wildcards: list[tuple[str, str]] = []
 
     for client_model, mapping in config.model_mappings.items():
         provider_name, mapped_model_pattern, pinned = parse_mapping(mapping)
-        if not has_glob(mapped_model_pattern):
-            continue
-
         cache_entry = provider_models.get(provider_name)
         if cache_entry is None:
             continue
 
-        for upstream_model in cache_entry.models:
+        upstream_models = cache_entry.models if has_glob(mapped_model_pattern) else ()
+        for upstream_model in upstream_models:
             upstream_id = upstream_model.get("id")
             if not isinstance(upstream_id, str):
                 continue
@@ -134,6 +133,12 @@ def _expand_wildcard_catalog_entries(
                 upstream_id,
             )
             if expanded_client_model is None:
+                continue
+            if any(
+                fnmatch.fnmatch(expanded_client_model, pattern)
+                and _resolve_catalog_model_name(expanded_client_model, target) is not None
+                for pattern, target in vertex_wildcards
+            ):
                 continue
 
             catalog.setdefault(
@@ -146,6 +151,10 @@ def _expand_wildcard_catalog_entries(
                     metadata=dict(upstream_model),
                 ),
             )
+        # Vertex routes are configured locally because Vertex has no Chat Completions model listing.
+        provider = config.providers.get(provider_name)
+        if provider is not None and provider.type == "vertex_ai" and client_model != "*" and has_glob(client_model):
+            vertex_wildcards.append((client_model, mapped_model_pattern))
 
     return catalog
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from copy import deepcopy
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 
@@ -15,7 +16,13 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request
 from requests import Session
 
-from ai_proxy.adapters.openai_compat import OpenAICompatAdapter
+from ai_proxy.adapters.openai_compat import (
+    OpenAICompatAdapter,
+    ensure_google_thinking_config,
+    extract_google_reasoning_effort,
+    get_google_thinking_config,
+    google_include_requests_thoughts,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -27,9 +34,11 @@ if TYPE_CHECKING:
     from ai_proxy.types import JsonObject
 
 _CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+_GEMINI_REASONING_EFFORTS = {"minimal", "low", "medium", "high"}
 _ENDPOINT = re.compile(
-    r"https://(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com/v1/"
-    r"projects/[a-z0-9][a-z0-9-]*/locations/[a-z0-9-]+/endpoints/openapi"
+    r"https://(?:(?:[a-z0-9-]+-)?aiplatform\.googleapis\.com"
+    r"|aiplatform\.(?P<multi_region>eu|us)\.rep\.googleapis\.com)/v1/"
+    r"projects/[a-z0-9][a-z0-9-]*/locations/(?P<location>[a-z0-9-]+)/endpoints/openapi"
 )
 
 
@@ -61,8 +70,9 @@ class VertexAdapter(OpenAICompatAdapter):
         return token if isinstance(token, str) else None
 
     async def _access_token(self, rejected_token: str | None = None) -> str:
-        if _ENDPOINT.fullmatch(self.endpoint_url) is None:
-            message = "Invalid Vertex AI endpoint. Check GOOGLE_CLOUD_PROJECT and the provider endpoint."
+        endpoint = _ENDPOINT.fullmatch(self.endpoint_url)
+        if endpoint is None or endpoint["multi_region"] not in (None, endpoint["location"]):
+            message = "Invalid Vertex AI endpoint. Check GOOGLE_CLOUD_PROJECT and the provider hostname and location."
             raise httpx.RequestError(message)
         refresh_task = self._refresh_task
         if refresh_task is None or refresh_task.done():
@@ -95,6 +105,26 @@ class VertexAdapter(OpenAICompatAdapter):
     def _prepare_request_body(self, request_body: dict[str, Any]) -> dict[str, Any]:
         prepared = dict(request_body)
         prepared.pop("provider", None)
+        reasoning = prepared.pop("reasoning", None)
+        model = prepared.get("model")
+        thinking = get_google_thinking_config(prepared)
+        if isinstance(model, str) and model.startswith("google/gemini-"):
+            effort = extract_google_reasoning_effort(reasoning, prepared.get("reasoning_effort"))
+            include = prepared.pop("include", None)
+            if google_include_requests_thoughts(include):
+                prepared = deepcopy(prepared)
+                thinking = ensure_google_thinking_config(prepared)
+                thinking.setdefault("include_thoughts", True)
+                if (
+                    effort is not None
+                    and effort in _GEMINI_REASONING_EFFORTS
+                    and not {"thinking_level", "thinking_budget"}.intersection(thinking)
+                ):
+                    thinking["thinking_level"] = effort.upper()
+            elif thinking is None and effort in _GEMINI_REASONING_EFFORTS:
+                prepared["reasoning_effort"] = effort
+        if thinking is not None:
+            prepared.pop("reasoning_effort", None)
         if prepared.get("stream"):
             options = prepared.get("stream_options")
             options = dict(options) if isinstance(options, dict) else {}
