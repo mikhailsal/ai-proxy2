@@ -223,6 +223,8 @@ Enable `aiplatform.googleapis.com` in the Google Cloud project you want to bill.
 
 Set up Application Default Credentials (ADC) for the proxy process. For local development, use `gcloud auth application-default login`. On a server, grant the proxy's service account a role that includes `aiplatform.endpoints.predict` in the target project. [ADC setup](https://docs.cloud.google.com/docs/authentication/provide-credentials-adc) · [Vertex AI permissions](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/access-control)
 
+For the certificate-based production setup, see [Set up and rotate Vertex credentials with Workload Identity Federation](docs/vertex-wif.md).
+
 With Docker Compose, set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_APPLICATION_CREDENTIALS=/run/google/adc.json` in the proxy's `.env`. Mount the ADC file from outside the checkout in your Compose override. The backend's container user needs read access to the file.
 
 ```yaml
