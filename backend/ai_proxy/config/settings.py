@@ -18,6 +18,7 @@ class ProviderConfig(BaseModel):
     headers: dict[str, str] = Field(default_factory=dict)
     timeout: int = 120
     fallback_for: str | None = None
+    explicit_only: bool = False  # only reachable through model names that end in +<provider name>
     rate_limit: RateLimitConfig = Field(default_factory=RateLimitConfig)
 
 

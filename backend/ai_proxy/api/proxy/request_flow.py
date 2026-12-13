@@ -59,7 +59,9 @@ async def validate_and_route_request(body: JsonObject, key_hash: str) -> tuple[s
     except ValueError as error:
         return JSONResponse({"error": {"message": str(error)}}, status_code=404)
 
-    access_name = route.model_access_name if isinstance(route.adapter, VertexAdapter) else None
+    provider = _router_override("get_app_config", get_app_config)().providers.get(route.provider_name)
+    checks_route_name = isinstance(route.adapter, VertexAdapter) or (provider is not None and provider.explicit_only)
+    access_name = route.model_access_name if checks_route_name else None
     if access_name and access_name != model_requested:
         allowed, reason = check_access(key_hash, access_name)
         if not allowed:

@@ -14,7 +14,7 @@ import yaml
 from pydantic import ValidationError
 
 from ai_proxy.config.settings import AppConfig, KeyMappingEntry, ProviderConfig
-from ai_proxy.core.model_mappings import parse_mapping, strip_client_provider_suffix
+from ai_proxy.core.model_mappings import has_glob, parse_mapping, strip_client_provider_suffix
 
 logger = structlog.get_logger()
 
@@ -164,6 +164,29 @@ def _validate_model_mappings(model_mappings: Mapping[str, str], provider_names: 
             )
 
 
+def _validate_explicit_only_mappings(
+    model_mappings: Mapping[str, str], providers: Mapping[str, ProviderConfig], *, source: str
+) -> None:
+    """Reject mappings that reach an ``explicit_only`` provider without the client naming it.
+
+    Wildcards are rejected too: the model catalog turns a wildcard target into one unsuffixed
+    route per upstream model.
+    """
+    for client_model, mapping in model_mappings.items():
+        provider_name, mapped_model, _ = parse_mapping(mapping)
+        if not providers[provider_name].explicit_only:
+            continue
+        _, suffix_slugs = strip_client_provider_suffix(client_model)
+        names_provider = [slug.lower() for slug in suffix_slugs or []] == [provider_name.lower()]
+        if not names_provider or has_glob(client_model) or has_glob(mapped_model):
+            raise ConfigValidationError(
+                "Invalid configuration in "
+                f"{source}: model_mappings.{client_model} routes to explicit_only provider "
+                f"'{provider_name}', so the model name must end in '+{provider_name}' "
+                "and neither side may contain a wildcard"
+            )
+
+
 def _detect_provider_routing_conflicts(model_mappings: Mapping[str, str]) -> list[str]:
     """Detect conflicts between base model mappings and provider-qualified entries.
 
@@ -242,7 +265,7 @@ def load_config(config_path: str, secrets_path: str | None = None) -> AppConfig:
     ui_api_key = str(secrets.get("ui_api_key", "")) or ""
     model_mappings = _load_model_mappings(raw, source=config_path)
 
-    _app_config = _build_app_config(
+    app_config = _build_app_config(
         raw,
         config_path=config_path,
         providers=providers,
@@ -252,24 +275,26 @@ def load_config(config_path: str, secrets_path: str | None = None) -> AppConfig:
         ui_api_key=ui_api_key,
     )
 
-    _validate_model_mappings(_app_config.model_mappings, set(providers), source=config_path)
+    _validate_model_mappings(app_config.model_mappings, set(providers), source=config_path)
+    _validate_explicit_only_mappings(app_config.model_mappings, providers, source=config_path)
+    _app_config = app_config  # only after validation, so a rejected reload keeps the active config
 
-    routing_conflicts = _detect_provider_routing_conflicts(_app_config.model_mappings)
+    routing_conflicts = _detect_provider_routing_conflicts(app_config.model_mappings)
     for conflict in routing_conflicts:
         logger.error("provider_routing_conflict", detail=conflict, source=config_path)
 
     logger.info(
         "config_loaded",
         providers=list(providers.keys()),
-        mappings=len(_app_config.model_mappings),
-        bypass_enabled=_app_config.bypass.enabled,
-        key_mappings_count=len(_app_config.key_mappings),
-        api_keys_count=len(_app_config.api_keys),
-        ui_api_key_set=bool(_app_config.ui_api_key),
+        mappings=len(app_config.model_mappings),
+        bypass_enabled=app_config.bypass.enabled,
+        key_mappings_count=len(app_config.key_mappings),
+        api_keys_count=len(app_config.api_keys),
+        ui_api_key_set=bool(app_config.ui_api_key),
         secrets_loaded=bool(secrets),
         routing_conflicts=len(routing_conflicts),
     )
-    return _app_config
+    return app_config
 
 
 def get_app_config() -> AppConfig:
