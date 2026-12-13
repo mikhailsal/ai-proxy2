@@ -71,15 +71,29 @@ def extract_body_provider_slugs(body: dict[str, Any]) -> list[str] | None:
     if not isinstance(provider_field, dict):
         return None
 
-    for field_name in ("only", "order"):
-        values = provider_field.get(field_name)
-        if not isinstance(values, list) or not values:
-            continue
-        slugs = [slug for slug in values if isinstance(slug, str) and slug]
-        if slugs:
-            return slugs
+    return _provider_slugs(provider_field, "only") or _provider_slugs(provider_field, "order")
 
-    return None
+
+def extract_required_provider_groups(client_pinned: list[str] | None, body: dict[str, Any] | None) -> list[list[str]]:
+    """List the provider groups the client insists on: one provider of each group must serve the request.
+
+    The ``+suffix`` and ``provider.only`` always insist. ``provider.order`` is a preference
+    unless ``allow_fallbacks`` is false.
+    """
+    groups = [client_pinned]
+    provider_field = body.get("provider") if body else None
+    if isinstance(provider_field, dict):
+        groups.append(_provider_slugs(provider_field, "only"))
+        if provider_field.get("allow_fallbacks") is False:
+            groups.append(_provider_slugs(provider_field, "order"))
+    return [group for group in groups if group]
+
+
+def _provider_slugs(provider_field: dict[str, Any], field_name: str) -> list[str] | None:
+    values = provider_field.get(field_name)
+    if not isinstance(values, list):
+        return None
+    return [slug for slug in values if isinstance(slug, str) and slug] or None
 
 
 def build_provider_qualified_key(model: str, provider_slug: str) -> str:

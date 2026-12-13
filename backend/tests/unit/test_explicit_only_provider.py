@@ -110,6 +110,75 @@ async def test_provider_only_that_excludes_arena_wins_over_the_suffix(tmp_path: 
     assert refused.status_code == 404
 
 
+@pytest.fixture
+def two_restricted_providers(tmp_path: Path) -> None:
+    """A second service gets the same protection from its ``explicit_only`` flag alone."""
+    path = tmp_path / "config.yml"
+    path.write_text(
+        """
+providers:
+  arena: {endpoint: "https://arena.example/v1", explicit_only: true}
+  vault: {endpoint: "https://vault.example/v1", explicit_only: true}
+  open: {endpoint: "https://open.example/v1"}
+model_mappings:
+  "m+arena": "arena:m"
+  "v+vault": "vault:v"
+  "m+open": "open:m"
+  "m": "open:m"
+  "v": "open:v"
+  "plain": "open:plain"
+  "any/*": "open:any/*"
+"""
+    )
+    build_registry(load_config(str(path)))
+
+
+@pytest.mark.usefixtures("two_restricted_providers")
+@pytest.mark.parametrize("name", ["arena", "vault", "Arena"])
+@pytest.mark.parametrize("model", ["plain", "any/model", "unknown"])
+async def test_naming_only_a_restricted_provider_never_falls_back(name: str, model: str) -> None:
+    bodies: list[JsonObject] = [
+        {"model": f"{model}+{name}"},
+        {"model": f"{model}+{name}", "provider": {"order": ["open"]}},
+        {"model": model, "provider": {"only": [name]}},
+        {"model": model, "provider": {"only": ["arena", "vault"]}},
+        {"model": model, "provider": {"order": [name], "allow_fallbacks": False}},
+        {"model": f"{model}+open", "provider": {"only": [name]}},
+    ]
+    for body in bodies:
+        refused = await validate_and_route_request(body, "owner")
+        assert isinstance(refused, JSONResponse), body
+        assert refused.status_code == 404
+
+
+@pytest.mark.usefixtures("two_restricted_providers")
+@pytest.mark.parametrize(
+    ("model", "provider", "expected"),
+    [
+        ("m", {"only": ["vault", "arena"]}, "arena"),
+        ("v", {"only": ["vault", "arena"]}, "vault"),
+        ("v", {"order": ["vault"], "allow_fallbacks": False}, "vault"),
+        # The client accepts another provider in each of these.
+        ("plain", {"order": ["arena"]}, "open"),
+        ("plain", {"order": ["arena"], "allow_fallbacks": True}, "open"),
+        ("plain", {"only": ["arena", "open"]}, "open"),
+        ("plain+arena,open", None, "open"),
+        # "upstream" is not a provider of this proxy: the default route passes the name on, as before.
+        ("plain+upstream", None, "open"),
+        ("plain", {"order": ["upstream"], "allow_fallbacks": False}, "open"),
+    ],
+)
+async def test_selection_that_can_be_served_is_routed(model: str, provider: JsonObject | None, expected: str) -> None:
+    route = await resolve_model(model, {"provider": provider})
+    assert route.provider_name == expected
+
+
+@pytest.mark.usefixtures("two_restricted_providers")
+async def test_suffix_is_not_replaced_by_a_provider_from_the_body() -> None:
+    with pytest.raises(ValueError, match="No vault route found for model: m"):
+        await resolve_model("m+vault", {"provider": {"order": ["open"]}})
+
+
 async def test_reload_that_restricts_a_provider_covers_requests_being_routed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -36,7 +36,8 @@ providers:
     endpoint: https://api.fireworks.ai/inference/v1
     api_key_env: FIREWORKS_API_KEY
   # Arena's terms allow it and its model providers to keep prompts and train on them.
-  # explicit_only: a request goes there only when the client names the provider.
+  # explicit_only: a request goes there only when the client names the provider, and a request
+  # that insists on it never falls back to another one. Set it on any other service like this.
   arena:
     type: openai_compatible
     endpoint: https://api.arena.ai/v1
