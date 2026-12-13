@@ -11,6 +11,7 @@ from ai_proxy.adapters.registry import get_adapter_registry
 
 if TYPE_CHECKING:
     from ai_proxy.adapters.base import BaseAdapter
+    from ai_proxy.config.settings import AppConfig
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.model_mappings import (
     build_provider_qualified_key as _build_qualified_key,
@@ -70,6 +71,22 @@ async def resolve_model(model_requested: str, body: dict[str, Any] | None = None
     if route is not None:
         return route
 
+    route = await _resolve_by_model_name(lookup_model, client_pinned, body_provider_slugs, config, registry)
+    provider = config.providers.get(route.provider_name) if route is not None else None
+    # Here the client has not named the route's provider, so an explicit_only one must not serve it.
+    if route is None or (provider is not None and provider.explicit_only):
+        msg = f"No route found for model: {lookup_model}"
+        raise ValueError(msg)
+    return route
+
+
+async def _resolve_by_model_name(
+    lookup_model: str,
+    client_pinned: list[str] | None,
+    body_provider_slugs: list[str] | None,
+    config: AppConfig,
+    registry: dict[str, BaseAdapter],
+) -> RouteResult | None:
     route = _resolve_exact_mapping(lookup_model, client_pinned, config.model_mappings, registry)
     if route is not None:
         return route
@@ -91,12 +108,7 @@ async def resolve_model(model_requested: str, body: dict[str, Any] | None = None
                 model_access_name=lookup_model,
             )
 
-    route = _resolve_wildcard_mapping(lookup_model, client_pinned, config.model_mappings, registry)
-    if route is not None:
-        return route
-
-    msg = f"No route found for model: {lookup_model}"
-    raise ValueError(msg)
+    return _resolve_wildcard_mapping(lookup_model, client_pinned, config.model_mappings, registry)
 
 
 def _resolve_provider_aware(

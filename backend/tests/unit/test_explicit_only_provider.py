@@ -49,7 +49,7 @@ model_mappings:
 
 @pytest.mark.parametrize(
     ("client_model", "target"),
-    [(name, "arena:m") for name in ("m", "*", "vendor/*", "arena/m", "m+open", "m+open,arena", "*+arena")]
+    [(name, "arena:m") for name in ("m", "*", "vendor/*", "arena/m", "m+open", "m+open,arena", "m+Arena", "*+arena")]
     # The model catalog lists every upstream id that matches a wildcard target, without the suffix.
     + [("m+arena", "arena:*"), ("m+arena", "arena:vendor/*")],
 )
@@ -58,7 +58,7 @@ def test_mapping_that_could_route_unnamed_requests_is_rejected(tmp_path: Path, c
         load_config(_write_config(tmp_path / "config.yml", client_model, target))
 
 
-@pytest.mark.parametrize(("client_model", "target"), [("m+arena", "arena:m"), ("m+Arena", "arena:m"), ("m", "open:m")])
+@pytest.mark.parametrize(("client_model", "target"), [("m+arena", "arena:m"), ("m", "open:m")])
 def test_explicit_and_unrelated_mappings_are_accepted(tmp_path: Path, client_model: str, target: str) -> None:
     config = load_config(_write_config(tmp_path / "config.yml", client_model, target))
     assert config.model_mappings == {client_model: target}
@@ -92,6 +92,13 @@ async def test_access_rule_on_the_route_name_covers_every_way_to_name_it(tmp_pat
     allowed = await validate_and_route_request(body, "owner")
     assert not isinstance(allowed, JSONResponse)
     assert allowed[1].provider_name == "arena"
+
+
+@pytest.mark.parametrize("model", ["m+arena+open", "m+arena+other"])
+async def test_last_suffix_decides_which_provider_is_named(tmp_path: Path, model: str) -> None:
+    build_registry(load_config(_write_config(tmp_path / "config.yml", "m+arena")))
+    with pytest.raises(ValueError, match="No route found"):
+        await resolve_model(model)
 
 
 async def test_repo_config_reaches_arena_only_when_named(monkeypatch: pytest.MonkeyPatch) -> None:
