@@ -217,6 +217,29 @@ model_mappings:
   "*": "openrouter:*"
 ```
 
+### Restrict a provider to explicit requests
+
+Set `explicit_only: true` on a provider that should never receive a request by default, for example because it keeps prompts:
+
+```yaml
+providers:
+  arena:
+    type: openai_compatible
+    endpoint: https://api.arena.ai/v1
+    explicit_only: true
+
+model_mappings:
+  "anthropic/claude-opus-5.5+arena": "arena:claude-opus-5-5"
+```
+
+Without `api_key_env`, the proxy reads the key from `ARENA_API_KEY`. Clients reach it by sending `anthropic/claude-opus-5.5+arena`, or `anthropic/claude-opus-5.5` with `"provider": {"only": ["arena"]}` (`order` also works). Any other mapping to that provider makes the config invalid: the model name must be `<model>+arena` with no other `+`, and neither side may contain a wildcard. With an invalid config the proxy refuses to start, and a hot reload keeps the previous config. The proxy does not fetch that provider's model list either, so `/v1/models` shows only the mapped names.
+
+Access rules for an API key apply to the configured name, so blocking `*+arena` also blocks a request that selects Arena through `provider`. A request for a `+arena` model whose `provider.only` leaves Arena out gets a 404.
+
+If a model has no Arena mapping, a request that insists on Arena gets a 404 and is not sent to another provider. A request insists on Arena when it uses `+arena`, `"only": ["arena"]`, or `"order": ["arena"]` with `"allow_fallbacks": false`. `"order": ["arena"]` without `allow_fallbacks: false` is a preference, so the model's usual provider serves it.
+
+All these rules follow the `explicit_only` flag, not the name `arena`. To add another such service, describe it under `providers` with `explicit_only: true` and map its models as `<model>+<provider>`.
+
 ### Run Gemini on Vertex AI
 
 Enable `aiplatform.googleapis.com` in the Google Cloud project you want to bill. Set `GOOGLE_CLOUD_PROJECT` in the proxy environment. The `vertex` provider uses the project in its global Vertex AI endpoint.

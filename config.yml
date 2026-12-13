@@ -35,6 +35,14 @@ providers:
     type: openai_compatible
     endpoint: https://api.fireworks.ai/inference/v1
     api_key_env: FIREWORKS_API_KEY
+  # Arena's terms allow it and its model providers to keep prompts and train on them.
+  # explicit_only: a request goes there only when the client names the provider, and a request
+  # that insists on it never falls back to another one. Set it on any other service like this.
+  arena:
+    type: openai_compatible
+    endpoint: https://api.arena.ai/v1
+    explicit_only: true
+    # API key is read from ARENA_API_KEY env var
 # Model mappings: client-facing model name -> provider:actual_model
 # Explicit entries are visible in /v1/models. The "*" wildcard is a fallback.
 model_mappings:
@@ -213,6 +221,47 @@ model_mappings:
   "moonshotai/kimi-k2p5+fireworks": "fireworks:accounts/fireworks/models/kimi-k2p5"
   "moonshotai/kimi-k2p6+fireworks": "fireworks:accounts/fireworks/models/kimi-k2p6"
   "minimax/minimax-m2p7+fireworks": "fireworks:accounts/fireworks/models/minimax-m2p7"
+
+  # Arena (non-private, so only by explicit +arena or provider.only/order)
+  "anthropic/claude-fable-5.2+arena": "arena:claude-fable-5-2"
+  "anthropic/claude-fable-5.1+arena": "arena:claude-fable-5-1"
+  "anthropic/claude-opus-5.5+arena": "arena:claude-opus-5-5"
+  "anthropic/claude-opus-5+arena": "arena:claude-opus-5"
+  "anthropic/claude-sonnet-5.5+arena": "arena:claude-sonnet-5-5"
+  "anthropic/claude-sonnet-5+arena": "arena:claude-sonnet-5"
+  "anthropic/claude-haiku-5.5+arena": "arena:claude-haiku-5-5"
+  "anthropic/claude-haiku-4.5+arena": "arena:claude-haiku-4-5-20251001"
+  "openai/gpt-6.3-astra+arena": "arena:gpt-6.3-astra"
+  "openai/gpt-6.2-astra+arena": "arena:gpt-6.2-astra"
+  "openai/gpt-6-astra+arena": "arena:gpt-6-astra"
+  "openai/gpt-6.2-sol+arena": "arena:gpt-6.2-sol"
+  "openai/gpt-6.1-sol+arena": "arena:gpt-6.1-sol"
+  "openai/gpt-6-sol+arena": "arena:gpt-6-sol"
+  "openai/gpt-6.1-terra+arena": "arena:gpt-6.1-terra"
+  "openai/gpt-6-luna+arena": "arena:gpt-6-luna"
+  "openai/gpt-5.6-sol+arena": "arena:gpt-5.6-sol"
+  "openai/gpt-5.6-terra+arena": "arena:gpt-5.6-terra"
+  "openai/gpt-5.6-luna+arena": "arena:gpt-5.6-luna"
+  "google/gemini-4-argon+arena": "arena:gemini-4-argon"
+  "google/gemini-4-carbon+arena": "arena:gemini-4-carbon"
+  "google/gemini-4-neon+arena": "arena:gemini-4-neon"
+  "google/gemini-4-hydrogen+arena": "arena:gemini-4-hydrogen"
+  "google/gemini-3.8-flash+arena": "arena:gemini-3.8-flash"
+  "x-ai/grok-4.7+arena": "arena:grok-4.7"
+  "x-ai/grok-4.6+arena": "arena:grok-4.6"
+  "meta/muse-wonder+arena": "arena:muse-wonder-1.0"
+  "meta/muse-spark-1.3+arena": "arena:muse-spark-1.3"
+  "meta/muse-ember+arena": "arena:muse-ember-1.0"
+  "moonshotai/kimi-k3.1-pro+arena": "arena:kimi-k3p1-pro"
+  "moonshotai/kimi-k3+arena": "arena:kimi-k3"
+  "qwen/qwen4-max+arena": "arena:qwen4-max"
+  "qwen/qwen3.8-max+arena": "arena:qwen3p8-max"
+  "minimax/minimax-m3.1-flash+arena": "arena:minimax-m3p1-flash"
+  "minimax/minimax-m3+arena": "arena:minimax-m3"
+  "deepseek/deepseek-v4.1-flash-1017+arena": "arena:deepseek-v4p1-flash-1017"
+  "z-ai/glm-5.3+arena": "arena:glm-5p3"
+  "thinkingmachines/inkling-2-small+arena": "arena:inkling-2-small"
+  "arena-auto+arena": "arena:arena-auto"
 
   # NVIDIA NIM (direct)
   # 01-ai

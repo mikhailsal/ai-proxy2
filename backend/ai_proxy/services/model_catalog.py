@@ -176,6 +176,9 @@ async def _get_provider_models_for_mappings(
 
     for mapping in config.model_mappings.values():
         provider_name, _mapped_model, _pinned = parse_mapping(mapping)
+        provider = config.providers.get(provider_name)
+        if provider is not None and provider.explicit_only:
+            continue  # its mappings have no wildcards to expand, and nobody asked for this provider yet
         if provider_name in registry and provider_name not in seen:
             seen.add(provider_name)
             provider_names.append(provider_name)

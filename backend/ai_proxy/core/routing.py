@@ -11,12 +11,16 @@ from ai_proxy.adapters.registry import get_adapter_registry
 
 if TYPE_CHECKING:
     from ai_proxy.adapters.base import BaseAdapter
+    from ai_proxy.config.settings import AppConfig
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.model_mappings import (
     build_provider_qualified_key as _build_qualified_key,
 )
 from ai_proxy.core.model_mappings import (
     extract_body_provider_slugs as _extract_body_provider_slugs,
+)
+from ai_proxy.core.model_mappings import (
+    extract_required_provider_groups as _extract_required_provider_groups,
 )
 from ai_proxy.core.model_mappings import (
     format_route_label as _format_route_label,
@@ -67,9 +71,45 @@ async def resolve_model(model_requested: str, body: dict[str, Any] | None = None
     body_provider_slugs = _extract_body_provider_slugs(body) if body else None
 
     route = _resolve_provider_aware(lookup_model, client_pinned, body_provider_slugs, config.model_mappings, registry)
+    _refuse_fallback_from_explicit_only(
+        lookup_model, route, _extract_required_provider_groups(client_pinned, body), config
+    )
     if route is not None:
         return route
 
+    route = await _resolve_by_model_name(lookup_model, client_pinned, body_provider_slugs, config, registry)
+    # Read the config again: it may have been reloaded while the catalog was loading.
+    provider = get_app_config().providers.get(route.provider_name) if route is not None else None
+    # Here the client has not named the route's provider, so an explicit_only one must not serve it.
+    if route is None or (provider is not None and provider.explicit_only):
+        msg = f"No route found for model: {lookup_model}"
+        raise ValueError(msg)
+    return route
+
+
+def _refuse_fallback_from_explicit_only(
+    lookup_model: str, route: RouteResult | None, required_groups: list[list[str]], config: AppConfig
+) -> None:
+    """Refuse a request that insists on ``explicit_only`` providers when none of them has this model.
+
+    Other provider names may belong to an upstream such as OpenRouter, so the default route passes them on.
+    """
+    explicit_only = {name.lower() for name, provider in config.providers.items() if provider.explicit_only}
+    served_by = route.provider_name.lower() if route is not None else None
+    for group in required_groups:
+        names = {slug.lower() for slug in group}
+        if names <= explicit_only and served_by not in names:
+            msg = f"No {' or '.join(sorted(names))} route found for model: {lookup_model}"
+            raise ValueError(msg)
+
+
+async def _resolve_by_model_name(
+    lookup_model: str,
+    client_pinned: list[str] | None,
+    body_provider_slugs: list[str] | None,
+    config: AppConfig,
+    registry: dict[str, BaseAdapter],
+) -> RouteResult | None:
     route = _resolve_exact_mapping(lookup_model, client_pinned, config.model_mappings, registry)
     if route is not None:
         return route
@@ -91,12 +131,7 @@ async def resolve_model(model_requested: str, body: dict[str, Any] | None = None
                 model_access_name=lookup_model,
             )
 
-    route = _resolve_wildcard_mapping(lookup_model, client_pinned, config.model_mappings, registry)
-    if route is not None:
-        return route
-
-    msg = f"No route found for model: {lookup_model}"
-    raise ValueError(msg)
+    return _resolve_wildcard_mapping(lookup_model, client_pinned, config.model_mappings, registry)
 
 
 def _resolve_provider_aware(
