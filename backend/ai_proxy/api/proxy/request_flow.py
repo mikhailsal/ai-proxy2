@@ -60,20 +60,20 @@ async def validate_and_route_request(body: JsonObject, key_hash: str) -> tuple[s
         return JSONResponse({"error": {"message": str(error)}}, status_code=404)
 
     provider = _router_override("get_app_config", get_app_config)().providers.get(route.provider_name)
-    checks_route_name = isinstance(route.adapter, VertexAdapter) or (provider is not None and provider.explicit_only)
-    access_name = route.model_access_name if checks_route_name else None
+    is_restricted = isinstance(route.adapter, VertexAdapter) or (provider is not None and provider.explicit_only)
+    access_name = route.model_access_name if is_restricted else None
     if access_name and access_name != model_requested:
         allowed, reason = check_access(key_hash, access_name)
         if not allowed:
             return JSONResponse({"error": {"message": reason}}, status_code=403)
-    if isinstance(route.adapter, VertexAdapter) and not _vertex_route_matches_provider_only(body, route):
-        message = "No Vertex route for this model matches provider.only"
+    if is_restricted and not _route_matches_provider_only(body, route):
+        message = f"No {route.provider_name} route for this model matches provider.only"
         return JSONResponse({"error": {"message": message}}, status_code=404)
 
     return model_requested, route
 
 
-def _vertex_route_matches_provider_only(body: JsonObject, route: RouteResult) -> bool:
+def _route_matches_provider_only(body: JsonObject, route: RouteResult) -> bool:
     provider = body.get("provider")
     only = provider.get("only") if isinstance(provider, dict) else None
     if not isinstance(only, list):

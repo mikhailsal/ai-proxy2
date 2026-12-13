@@ -72,7 +72,8 @@ async def resolve_model(model_requested: str, body: dict[str, Any] | None = None
         return route
 
     route = await _resolve_by_model_name(lookup_model, client_pinned, body_provider_slugs, config, registry)
-    provider = config.providers.get(route.provider_name) if route is not None else None
+    # Read the config again: it may have been reloaded while the catalog was loading.
+    provider = get_app_config().providers.get(route.provider_name) if route is not None else None
     # Here the client has not named the route's provider, so an explicit_only one must not serve it.
     if route is None or (provider is not None and provider.explicit_only):
         msg = f"No route found for model: {lookup_model}"

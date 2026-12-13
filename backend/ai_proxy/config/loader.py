@@ -176,14 +176,14 @@ def _validate_explicit_only_mappings(
         provider_name, mapped_model, _ = parse_mapping(mapping)
         if not providers[provider_name].explicit_only:
             continue
-        _, suffix_slugs = strip_client_provider_suffix(client_model)
-        # The exact spelling matters: access rules such as "*+arena" are case-sensitive.
-        if suffix_slugs != [provider_name] or has_glob(client_model) or has_glob(mapped_model):
+        # Compare the raw text: access rules such as "*+arena" match the name exactly as it is written.
+        base_model, _, suffix = client_model.partition("+")
+        if not base_model or suffix != provider_name or has_glob(client_model) or has_glob(mapped_model):
             raise ConfigValidationError(
                 "Invalid configuration in "
                 f"{source}: model_mappings.{client_model} routes to explicit_only provider "
-                f"'{provider_name}', so the model name must end in '+{provider_name}' "
-                "and neither side may contain a wildcard"
+                f"'{provider_name}', so the model name must be '<model>+{provider_name}' "
+                "with no other '+', and neither side may contain a wildcard"
             )
 
 
