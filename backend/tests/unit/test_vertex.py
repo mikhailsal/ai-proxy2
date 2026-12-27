@@ -15,7 +15,7 @@ from ai_proxy.adapters.vertex import VertexAdapter
 from ai_proxy.api.proxy import router as proxy_router
 from ai_proxy.api.proxy import streaming as proxy_streaming
 from ai_proxy.config.loader import get_app_config, load_config
-from ai_proxy.config.settings import AccessRule
+from ai_proxy.config.settings import AccessRule, BypassConfig
 from ai_proxy.core.routing import resolve_model
 from ai_proxy.security.auth import hash_api_key
 from ai_proxy.services.model_catalog import get_proxy_model_catalog
@@ -408,6 +408,7 @@ async def test_vertex_catalog_and_completion_require_configured_key(client, vert
     for adapter in get_adapter_registry().values():
         monkeypatch.setattr(adapter, "list_models", AsyncMock(return_value=[]))
 
+    monkeypatch.setattr(get_app_config(), "bypass", BypassConfig(enabled=True, providers=["openrouter"]))
     bypass_headers = {"Authorization": "Bearer unregistered-key"}
     bypass_catalog = await client.get("/v1/models", headers=bypass_headers)
     known_catalog = await client.get("/v1/models", headers={"Authorization": "Bearer demo"})

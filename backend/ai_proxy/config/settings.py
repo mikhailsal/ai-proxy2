@@ -51,6 +51,7 @@ class ModificationRule(BaseModel):
 
 class BypassConfig(BaseModel):
     enabled: bool = False
+    providers: list[str] = Field(default_factory=list)  # the only providers that may receive a client's own key
 
 
 class KeyMappingEntry(BaseModel):
