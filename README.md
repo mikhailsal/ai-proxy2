@@ -62,7 +62,7 @@ The proxy normalizes OpenAI-compatible requests for each provider:
 - **In-memory SHA-256 hashing** — plaintext proxy keys are hashed immediately on load; **never stored** in the database, logs, or console output
 - **Per-tenant key isolation (BYOK)** — routes authenticated with provider API keys can map each proxy key to a separate set of upstream keys in a gitignored `config.secrets.yml`
 - **Credential masking in logs** — all stored headers and request bodies are run through a regex masker that redacts any field whose name matches `key|token|secret|password|authorization`
-- **Client key bypass mode** — accepts client-supplied provider keys on routes that support bypass and forwards them without persisting them
+- **Client key bypass mode** (off by default) — accepts client-supplied provider keys and forwards them, without persisting them, only to the providers listed in `bypass.providers`; a model that routes elsewhere gets 403
 - **Vertex authorization** — requires a registered proxy key and uses the proxy's Google ADC upstream
 
 ---
@@ -197,7 +197,7 @@ key_mappings:
     provider_keys:
       openrouter: "sk-or-v1-client-specific-key"
 ```
-*`config.secrets.yml` is gitignored.*
+*`config.secrets.yml` is gitignored.* Only keys listed in `api_keys` (or in the `API_KEYS` environment variable) are accepted: without any, every request gets 401. A `key_mappings` entry works only for a key that is in `api_keys`.
 
 ### 3. Configure routing
 Edit `config.yml` to map client-facing model names to upstream providers:
@@ -216,6 +216,18 @@ model_mappings:
   "google/*": "vertex:google/*"
   "*": "openrouter:*"
 ```
+
+### Let clients bring their own provider key
+
+The preferred way is a registered proxy key with its own upstream key: add it to `api_keys` and `key_mappings` (see above). The provider's key then stays on the proxy, and the client's other providers use the shared keys.
+
+`bypass` accepts keys the proxy does not know and passes them upstream. List every provider that may receive them:
+```yaml
+bypass:
+  enabled: true
+  providers: [openrouter]
+```
+A model that routes to any other provider gets 403, and `/v1/models` lists only the models of these providers. With an empty list no key is forwarded. The proxy cannot tell whose key it is: with two providers listed, a key of one still reaches the other if the client asks for that provider's model, so list one provider to rule that out. **Upgrading:** `enabled: true` alone used to forward a key to any provider; now it needs `providers`.
 
 ### Restrict a provider to explicit requests
 

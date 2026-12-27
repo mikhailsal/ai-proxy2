@@ -54,26 +54,17 @@ def validate_proxy_api_key(api_key: str | None, *, bypass_enabled: bool = False)
     Returns (is_valid, key_hash, is_known_key).
     is_known_key is True when the key matched a configured api_keys entry;
     False when accepted only via bypass passthrough.
+    An empty key counts as no key. Without configured api_keys nobody is known,
+    so the shared provider keys are never open to everyone.
     """
-    if api_key is None:
-        if bypass_enabled:
-            return False, "", False
-        configured_keys = _get_configured_api_keys()
-        if not configured_keys:
-            return True, hash_api_key("anonymous"), False
+    if not api_key:
         return False, "", False
 
     key_hash = hash_api_key(api_key)
-
-    configured_keys = _get_configured_api_keys()
-    for configured_key in configured_keys:
-        if hash_api_key(configured_key) == key_hash:
-            return True, key_hash, True
+    if any(hash_api_key(configured_key) == key_hash for configured_key in _get_configured_api_keys()):
+        return True, key_hash, True
 
     if bypass_enabled:
-        return True, key_hash, False
-
-    if not configured_keys:
         return True, key_hash, False
 
     return False, "", False

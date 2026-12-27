@@ -23,7 +23,7 @@ from ai_proxy.config.settings import (
     ProviderConfig,
 )
 from ai_proxy.core import key_resolution as key_resolution_mod
-from ai_proxy.core.key_resolution import resolve_provider_key
+from ai_proxy.core.key_resolution import BypassProviderError, resolve_provider_key
 from ai_proxy.services.model_catalog import CatalogModel
 
 
@@ -80,7 +80,7 @@ async def test_bypass_forwards_client_key_to_provider(monkeypatch: pytest.Monkey
     """When bypass is enabled, the client's own key is sent upstream."""
     adapter = CapturingAdapter()
     bypass_config = AppConfig(
-        bypass=BypassConfig(enabled=True),
+        bypass=BypassConfig(enabled=True, providers=["openrouter"]),
         providers={"openrouter": ProviderConfig(endpoint="https://openrouter.ai/api/v1")},
         model_mappings={"test-model": "openrouter:test-model"},
     )
@@ -104,7 +104,7 @@ async def test_bypass_forwards_client_key_to_provider(monkeypatch: pytest.Monkey
 @pytest.mark.asyncio
 async def test_bypass_rejects_empty_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Bypass mode still requires a non-empty API key."""
-    bypass_config = AppConfig(bypass=BypassConfig(enabled=True))
+    bypass_config = AppConfig(bypass=BypassConfig(enabled=True, providers=["openrouter"]))
     monkeypatch.setattr(proxy_router, "get_app_config", lambda: bypass_config)
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: bypass_config)
 
@@ -316,7 +316,7 @@ async def test_known_key_mapping_takes_precedence_over_bypass(monkeypatch: pytes
     mapped_provider_key = "sk-or-mapped-for-known-client"
 
     config = AppConfig(
-        bypass=BypassConfig(enabled=True),
+        bypass=BypassConfig(enabled=True, providers=["openrouter"]),
         key_mappings={
             client_hash: KeyMappingEntry(provider_keys={"openrouter": mapped_provider_key}),
         },
@@ -350,7 +350,7 @@ async def test_unknown_key_uses_bypass_when_enabled(monkeypatch: pytest.MonkeyPa
     unknown_client_key = "sk-or-v1-external-user-key"
 
     config = AppConfig(
-        bypass=BypassConfig(enabled=True),
+        bypass=BypassConfig(enabled=True, providers=["openrouter"]),
         providers={"openrouter": ProviderConfig(endpoint="https://openrouter.ai/api/v1")},
         model_mappings={"test-model": "openrouter:test-model"},
     )
@@ -378,7 +378,7 @@ def test_resolve_provider_key_known_key_with_mapping(monkeypatch: pytest.MonkeyP
     """Known key with a mapping -> mapped provider key, even with bypass on."""
     client_hash = _sha256("client-key")
     config = AppConfig(
-        bypass=BypassConfig(enabled=True),
+        bypass=BypassConfig(enabled=True, providers=["openrouter"]),
         key_mappings={
             client_hash: KeyMappingEntry(provider_keys={"openrouter": "mapped-key"}),
         },
@@ -389,23 +389,24 @@ def test_resolve_provider_key_known_key_with_mapping(monkeypatch: pytest.MonkeyP
 
 def test_resolve_provider_key_known_key_without_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
     """Known key without mapping -> None (adapter default), bypass not used."""
-    config = AppConfig(bypass=BypassConfig(enabled=True))
+    config = AppConfig(bypass=BypassConfig(enabled=True, providers=["openrouter"]))
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
     assert resolve_provider_key("client-key", "openrouter", is_known_key=True) is None
 
 
 def test_resolve_provider_key_unknown_key_bypass_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
     """Unknown key + bypass enabled -> forward client key."""
-    config = AppConfig(bypass=BypassConfig(enabled=True))
+    config = AppConfig(bypass=BypassConfig(enabled=True, providers=["openrouter"]))
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
     assert resolve_provider_key("external-key", "openrouter", is_known_key=False) == "external-key"
 
 
 def test_resolve_provider_key_unknown_key_bypass_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Unknown key + bypass disabled -> None."""
+    """Unknown key + bypass disabled -> refused, never the shared key."""
     config = AppConfig(bypass=BypassConfig(enabled=False))
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("external-key", "openrouter", is_known_key=False) is None
+    with pytest.raises(BypassProviderError):
+        resolve_provider_key("external-key", "openrouter", is_known_key=False)
 
 
 def test_resolve_provider_key_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -416,13 +417,13 @@ def test_resolve_provider_key_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
         }
     )
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("client-key", "openrouter") == "mapped-key"
+    assert resolve_provider_key("client-key", "openrouter", is_known_key=True) == "mapped-key"
 
 
 def test_resolve_provider_key_no_match(monkeypatch: pytest.MonkeyPatch) -> None:
     config = AppConfig()
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("client-key", "openrouter") is None
+    assert resolve_provider_key("client-key", "openrouter", is_known_key=True) is None
 
 
 def test_resolve_provider_key_mapping_wrong_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -433,7 +434,7 @@ def test_resolve_provider_key_mapping_wrong_provider(monkeypatch: pytest.MonkeyP
         }
     )
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("client-key", "openrouter") is None
+    assert resolve_provider_key("client-key", "openrouter", is_known_key=True) is None
 
 
 # ── Config loading, adapter override, and auth bypass tests are in ─────
@@ -444,7 +445,7 @@ def test_resolve_provider_key_mapping_wrong_provider(monkeypatch: pytest.MonkeyP
 async def test_list_models_with_bypass_accepts_any_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """GET /v1/models works with any key when bypass is enabled."""
     bypass_config = AppConfig(
-        bypass=BypassConfig(enabled=True),
+        bypass=BypassConfig(enabled=True, providers=["openrouter"]),
         model_mappings={"test-model": "openrouter:test-model"},
     )
     monkeypatch.setattr(proxy_router, "get_app_config", lambda: bypass_config)

@@ -11,7 +11,7 @@ from ai_proxy.adapters.registry import provider_accepts_key
 from ai_proxy.adapters.vertex import VertexAdapter
 from ai_proxy.config.loader import get_app_config
 from ai_proxy.core.access import check_model_access
-from ai_proxy.core.key_resolution import resolve_provider_key
+from ai_proxy.core.key_resolution import BypassProviderError, resolve_provider_key
 from ai_proxy.core.rate_limiter import get_rate_limiter
 from ai_proxy.core.routing import RouteResult, resolve_model
 from ai_proxy.security.auth import validate_proxy_api_key
@@ -28,7 +28,7 @@ def _router_override(name: str, default: _T) -> _T:
 def extract_api_key(request: Request) -> str | None:
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
-        return auth[7:]
+        return auth[7:].strip() or None
     return None
 
 
@@ -92,10 +92,13 @@ def resolve_request_provider_key(
 ) -> str | JSONResponse | None:
     if not provider_accepts_key(route.adapter, is_known_key=is_known_key):
         return JSONResponse({"error": {"message": "Vertex AI requires a configured proxy API key"}}, status_code=403)
-    if isinstance(route.adapter, VertexAdapter) or not client_key:
+    if isinstance(route.adapter, VertexAdapter):
         return None
     lookup = _router_override("resolve_provider_key", resolve_provider_key)
-    return lookup(client_key, route.provider_name, is_known_key=is_known_key)
+    try:
+        return lookup(client_key, route.provider_name, is_known_key=is_known_key)
+    except BypassProviderError as error:
+        return JSONResponse({"error": {"message": str(error)}}, status_code=403)
 
 
 async def apply_rate_limit(provider_name: str) -> JSONResponse | None:

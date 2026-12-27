@@ -78,7 +78,7 @@ async def test_e2e_bypass_forwards_client_key(monkeypatch: pytest.MonkeyPatch) -
     mock_transport = httpx.MockTransport(capture.handler)
 
     config = AppConfig(
-        bypass=BypassConfig(enabled=True),
+        bypass=BypassConfig(enabled=True, providers=["mockprovider"]),
         providers={"mockprovider": ProviderConfig(endpoint="https://mock.provider/v1")},
         model_mappings={"test-model": "mockprovider:test-model"},
     )
@@ -107,7 +107,7 @@ async def test_e2e_bypass_forwards_client_key(monkeypatch: pytest.MonkeyPatch) -
 async def test_e2e_bypass_rejects_no_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Full E2E: bypass mode rejects requests without an API key."""
     config = AppConfig(
-        bypass=BypassConfig(enabled=True),
+        bypass=BypassConfig(enabled=True, providers=["mockprovider"]),
         providers={"mockprovider": ProviderConfig(endpoint="https://mock.provider/v1")},
         model_mappings={"test-model": "mockprovider:test-model"},
     )

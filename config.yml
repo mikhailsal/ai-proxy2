@@ -96,6 +96,9 @@ model_mappings:
   "google/gemini-3.8-flash": "vertex:google/gemini-3.8-flash"
   "google/gemini-3.7-flash": "vertex:google/gemini-3.7-flash"
   "google/gemini-3-flash-preview": "vertex:google/gemini-3-flash-preview"
+  "google/gemini-3-flash-preview+google-ai-studio/flex": "openrouter:google/gemini-3-flash-preview+google-ai-studio/flex"
+  "google/gemini-helium": "vertex:google/gemini-helium"
+  "google/gemini-helium+vertex-us": "vertex-us:google/gemini-helium"
   "google/gemini-3.1-pro-preview": "vertex:google/gemini-3.1-pro-preview"
   "google/gemini-3.1-flash-lite": "vertex:google/gemini-3.1-flash-lite"
   "google/gemini-4-carbon": "vertex-eu:google/gemini-4-carbon"
@@ -246,6 +249,7 @@ model_mappings:
   "google/gemini-4-carbon+arena": "arena:gemini-4-carbon"
   "google/gemini-4-neon+arena": "arena:gemini-4-neon"
   "google/gemini-4-hydrogen+arena": "arena:gemini-4-hydrogen"
+  "google/gemini-helium+arena": "arena:gemini-helium"
   "google/gemini-3.8-flash+arena": "arena:gemini-3.8-flash"
   "x-ai/grok-4.7+arena": "arena:grok-4.7"
   "x-ai/grok-4.6+arena": "arena:grok-4.6"
@@ -482,15 +486,22 @@ response:
 # ── Bypass mode ─────────────────────────────────────────────────────
 # When enabled, clients who are NOT in the api_keys list can still use
 # the proxy by sending their own provider API key directly.
-# Their key is forwarded as-is to the upstream provider.
+# Their key is forwarded as-is, but only to the providers listed in
+# `providers`: a model that routes to any other provider gets 403. An empty
+# list forwards to nobody. The proxy cannot tell whose key it is: with two
+# providers listed, a key of one still reaches the other if the client asks
+# for that provider's model. List one provider to rule that out.
 #
 # Configured keys take priority. On routes authenticated with provider API keys,
 # the proxy uses key_mappings for known clients. Vertex requires a configured
 # proxy key and uses the proxy's Google ADC for upstream authentication.
 #
-# Set to false to reject all unknown keys (only api_keys are accepted).
+# Off: only api_keys are accepted, everyone else gets 401 (also when api_keys
+# is empty). To give a client its own provider key, register it in api_keys
+# and key_mappings; a mapping works only for a key that is in api_keys.
 bypass:
-  enabled: true
+  enabled: false
+  providers: []  # for example [openrouter]
 
 # ── Secrets ─────────────────────────────────────────────────────────
 # Key mappings, API keys, and UI key are stored in config.secrets.yml
