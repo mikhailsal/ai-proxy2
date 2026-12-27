@@ -197,7 +197,7 @@ key_mappings:
     provider_keys:
       openrouter: "sk-or-v1-client-specific-key"
 ```
-*`config.secrets.yml` is gitignored.*
+*`config.secrets.yml` is gitignored.* Only keys listed in `api_keys` (or in the `API_KEYS` environment variable) are accepted: without any, every request gets 401. A `key_mappings` entry works only for a key that is in `api_keys`.
 
 ### 3. Configure routing
 Edit `config.yml` to map client-facing model names to upstream providers:
@@ -227,7 +227,7 @@ bypass:
   enabled: true
   providers: [openrouter]
 ```
-A model that routes to any other provider gets 403, and `/v1/models` lists only the models of these providers. With an empty list no key is forwarded. **Upgrading:** `enabled: true` alone used to forward a key to any provider; now it needs `providers`.
+A model that routes to any other provider gets 403, and `/v1/models` lists only the models of these providers. With an empty list no key is forwarded. The proxy cannot tell whose key it is: with two providers listed, a key of one still reaches the other if the client asks for that provider's model, so list one provider to rule that out. **Upgrading:** `enabled: true` alone used to forward a key to any provider; now it needs `providers`.
 
 ### Restrict a provider to explicit requests
 

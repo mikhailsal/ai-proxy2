@@ -112,7 +112,7 @@ async def get_proxy_model_catalog(
             name: entry
             for name, entry in catalog.items()
             if provider_accepts_key(registry.get(entry.provider_name), is_known_key=False)
-            and (not config.bypass.enabled or entry.provider_name in config.bypass.providers)
+            and entry.provider_name in config.bypass.providers
         }
     return catalog
 

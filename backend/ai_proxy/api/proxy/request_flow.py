@@ -92,7 +92,7 @@ def resolve_request_provider_key(
 ) -> str | JSONResponse | None:
     if not provider_accepts_key(route.adapter, is_known_key=is_known_key):
         return JSONResponse({"error": {"message": "Vertex AI requires a configured proxy API key"}}, status_code=403)
-    if isinstance(route.adapter, VertexAdapter) or not client_key:
+    if isinstance(route.adapter, VertexAdapter):
         return None
     lookup = _router_override("resolve_provider_key", resolve_provider_key)
     try:

@@ -23,7 +23,7 @@ from ai_proxy.config.settings import (
     ProviderConfig,
 )
 from ai_proxy.core import key_resolution as key_resolution_mod
-from ai_proxy.core.key_resolution import resolve_provider_key
+from ai_proxy.core.key_resolution import BypassProviderError, resolve_provider_key
 from ai_proxy.services.model_catalog import CatalogModel
 
 
@@ -402,10 +402,11 @@ def test_resolve_provider_key_unknown_key_bypass_enabled(monkeypatch: pytest.Mon
 
 
 def test_resolve_provider_key_unknown_key_bypass_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Unknown key + bypass disabled -> None."""
+    """Unknown key + bypass disabled -> refused, never the shared key."""
     config = AppConfig(bypass=BypassConfig(enabled=False))
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("external-key", "openrouter", is_known_key=False) is None
+    with pytest.raises(BypassProviderError):
+        resolve_provider_key("external-key", "openrouter", is_known_key=False)
 
 
 def test_resolve_provider_key_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -416,13 +417,13 @@ def test_resolve_provider_key_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
         }
     )
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("client-key", "openrouter") == "mapped-key"
+    assert resolve_provider_key("client-key", "openrouter", is_known_key=True) == "mapped-key"
 
 
 def test_resolve_provider_key_no_match(monkeypatch: pytest.MonkeyPatch) -> None:
     config = AppConfig()
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("client-key", "openrouter") is None
+    assert resolve_provider_key("client-key", "openrouter", is_known_key=True) is None
 
 
 def test_resolve_provider_key_mapping_wrong_provider(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -433,7 +434,7 @@ def test_resolve_provider_key_mapping_wrong_provider(monkeypatch: pytest.MonkeyP
         }
     )
     monkeypatch.setattr(key_resolution_mod, "get_app_config", lambda: config)
-    assert resolve_provider_key("client-key", "openrouter") is None
+    assert resolve_provider_key("client-key", "openrouter", is_known_key=True) is None
 
 
 # ── Config loading, adapter override, and auth bypass tests are in ─────

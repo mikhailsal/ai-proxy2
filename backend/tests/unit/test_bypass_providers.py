@@ -1,4 +1,4 @@
-"""A client's own key goes only to the providers listed in bypass.providers, and an empty key goes nowhere."""
+"""Who may use which upstream key: registered clients, clients with their own key (bypass) and everybody else."""
 
 from __future__ import annotations
 
@@ -6,9 +6,11 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+import structlog
 from httpx import ASGITransport, AsyncClient
 
 from ai_proxy.adapters import registry as adapter_registry
+from ai_proxy.api.proxy import router as proxy_router
 from ai_proxy.app import create_app
 from ai_proxy.config import loader as config_loader
 from ai_proxy.config.settings import AppConfig, BypassConfig, KeyMappingEntry, ProviderConfig, get_settings
@@ -116,3 +118,58 @@ async def test_catalog_lists_only_providers_open_to_own_keys(monkeypatch, upstre
             response = await client.get("/v1/models", headers={"Authorization": f"Bearer {key}"})
         listed[key] = {model["id"] for model in response.json()["data"]}
     assert listed == {CLIENT_KEY: {"or-model"}, "registered": {"or-model", "nim-model"}}
+
+
+@pytest.mark.parametrize("authorization", [None, "Bearer ", f"Bearer {CLIENT_KEY}"])
+async def test_nobody_gets_in_when_no_clients_are_registered(monkeypatch, upstream, authorization) -> None:
+    _use_config(monkeypatch, BypassConfig())
+    assert (await _send("or-model", authorization)).status_code == 401
+    assert upstream.seen == []
+
+
+async def test_removed_client_cannot_use_its_leftover_mapping(monkeypatch, upstream) -> None:
+    mapping = {hash_api_key("removed"): KeyMappingEntry(provider_keys={"openrouter": "mapped", "nvidia": "mapped"})}
+    _use_config(
+        monkeypatch,
+        BypassConfig(enabled=True, providers=["openrouter"]),
+        api_keys=["registered"],
+        key_mappings=mapping,
+    )
+    assert (await _send("nim-model", "Bearer removed")).status_code == 403
+    assert upstream.seen == []
+    assert (await _send("or-model", "Bearer removed")).status_code == 200
+    assert upstream.seen == [("openrouter.test", "Bearer removed")]  # its own key, as for any unknown client
+
+
+async def test_bypass_turned_off_during_a_request_refuses_it(monkeypatch, upstream) -> None:
+    _use_config(monkeypatch, BypassConfig(enabled=True, providers=["openrouter"]), api_keys=["registered"])
+    resolve_model = proxy_router.resolve_model
+
+    async def resolve_then_reload(*args, **kwargs):
+        route = await resolve_model(*args, **kwargs)
+        _use_config(monkeypatch, BypassConfig(), api_keys=["registered"])
+        return route
+
+    monkeypatch.setattr(proxy_router, "resolve_model", resolve_then_reload)
+    assert (await _send("or-model", f"Bearer {CLIENT_KEY}")).status_code == 403
+    assert upstream.seen == []
+
+
+@pytest.mark.parametrize(
+    ("bypass", "secrets", "expected"),
+    [
+        ("{enabled: false}", "{}", ["no_api_keys_configured"]),
+        ("{enabled: true}", "{api_keys: [k]}", ["bypass_without_providers"]),
+        ("{enabled: true, providers: [openrouter]}", "{api_keys: [k]}", []),
+    ],
+)
+def test_load_warns_when_clients_cannot_get_in(monkeypatch, tmp_path, bypass, secrets, expected) -> None:
+    monkeypatch.setattr(get_settings(), "api_keys", "")
+    monkeypatch.setattr(config_loader, "_app_config", None)
+    (tmp_path / "config.yml").write_text(
+        f"providers: {{openrouter: {{endpoint: 'https://x.test'}}}}\nbypass: {bypass}\n"
+    )
+    (tmp_path / "secrets.yml").write_text(secrets)
+    with structlog.testing.capture_logs() as logs:
+        config_loader.load_config(str(tmp_path / "config.yml"), secrets_path=str(tmp_path / "secrets.yml"))
+    assert [entry["event"] for entry in logs if entry["log_level"] == "warning"] == expected

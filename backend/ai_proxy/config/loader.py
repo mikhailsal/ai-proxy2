@@ -13,7 +13,7 @@ import structlog
 import yaml
 from pydantic import ValidationError
 
-from ai_proxy.config.settings import AppConfig, KeyMappingEntry, ProviderConfig
+from ai_proxy.config.settings import AppConfig, KeyMappingEntry, ProviderConfig, get_settings
 from ai_proxy.core.model_mappings import has_glob, parse_mapping, strip_client_provider_suffix
 
 logger = structlog.get_logger()
@@ -243,6 +243,13 @@ def _detect_provider_routing_conflicts(model_mappings: Mapping[str, str]) -> lis
     return conflicts
 
 
+def _warn_about_client_access(config: AppConfig) -> None:
+    if not config.api_keys and not get_settings().get_api_keys():
+        logger.warning("no_api_keys_configured", detail="no registered clients: their requests get 401")
+    if config.bypass.enabled and not config.bypass.providers:
+        logger.warning("bypass_without_providers", detail="bypass.providers is empty: no client key is forwarded")
+
+
 def load_config(config_path: str, secrets_path: str | None = None) -> AppConfig:
     global _app_config
     raw = _load_yaml(config_path)
@@ -294,6 +301,7 @@ def load_config(config_path: str, secrets_path: str | None = None) -> AppConfig:
         secrets_loaded=bool(secrets),
         routing_conflicts=len(routing_conflicts),
     )
+    _warn_about_client_access(app_config)
     return app_config
 
 

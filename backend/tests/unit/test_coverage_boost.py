@@ -262,7 +262,7 @@ def test_modification_skips_non_matching_model(monkeypatch):
     assert "X-Test" not in headers
 
 
-# ── security/auth.py: lines 61-64 (no api_key, no configured keys) ───
+# ── security/auth.py: no api_key, no configured keys ───
 
 
 def test_validate_proxy_no_key_no_configured_keys(monkeypatch):
@@ -272,9 +272,7 @@ def test_validate_proxy_no_key_no_configured_keys(monkeypatch):
     monkeypatch.setattr("ai_proxy.security.auth.get_settings", lambda: settings)
 
     ok, key_hash, is_known = auth_mod.validate_proxy_api_key(None, bypass_enabled=False)
-    assert ok is True
-    assert is_known is False
-    assert key_hash == auth_mod.hash_api_key("anonymous")
+    assert (ok, key_hash, is_known) == (False, "", False)
 
 
 def test_validate_proxy_no_key_with_configured_keys(monkeypatch):
@@ -294,7 +292,7 @@ def test_validate_proxy_wrong_key_no_configured(monkeypatch):
     monkeypatch.setattr("ai_proxy.security.auth.get_settings", lambda: settings)
 
     ok, _key_hash, is_known = auth_mod.validate_proxy_api_key("any-key")
-    assert ok is True
+    assert ok is False
     assert is_known is False
 
 
